@@ -30,8 +30,13 @@ Two separate channels with separate version-selection logic.
   anything is installed, and labels the result
   `0.1.0-nightly+<sha7>`. Nightly builds may contain regressions or
   incomplete features.
-- Install builds that **exact commit from source** (`cargo build --release
-  --bin remy`, the documented process in `docs/development.md`):
+- Installs use CI-built **nightly binary artifacts** when present
+  (`nightly.json` on the rolling `nightly` prerelease names the exact
+  commit SHA the artifacts were built from; the installer refuses when
+  no artifact matches HEAD unless `--allow-stale` is given). From a
+  source checkout, `remy update install` instead builds that **exact
+  commit from source** (`cargo build --release --bin remy`, the
+  documented process in `docs/development.md`):
   dirty trees (modified OR untracked files) abort; fetch, then verify the
   branch tip still equals the checked SHA (remote moved ⇒ re-run check);
   fast-forward only (diverged history refuses, nothing lost); build
@@ -45,6 +50,7 @@ Two separate channels with separate version-selection logic.
 ## Channel management
 
 ```sh
+remy version                 # version, channel, commit, install root
 remy update channel          # show current channel
 remy update channel stable   # switch (installed version untouched)
 remy update channel nightly
@@ -53,6 +59,8 @@ remy update install          # install the verified update
 remy update install --version v1.2.3   # stable: pin a tag
 remy update install --yes    # non-interactive confirm
 remy update status           # installed version, channel, latest known
+remy update rollback         # restore newest retained binary (reversible)
+remy update repair           # verify install health (data untouched)
 ```
 
 - Switching channels never replaces the installed binary. The transition
@@ -86,6 +94,11 @@ remy update status           # installed version, channel, latest known
 
 - Stable install failure: the previous binary is restored automatically;
   re-run `remy update status` / `remy doctor` to confirm.
+- Replaced binaries are retained in `backups/` (self-contained installs)
+  or `<data>/backups` (legacy layout), pruned to the newest 3.
+  `remy update rollback` restores the newest one after a `--version`
+  health check, keeping the pre-rollback binary too — rollback never
+  destroys, it only adds.
 - Nightly build failure: the checkout is reset to the previous commit
   (tree was clean, so no work is lost); restart remy — the old binary in
   `target/release` was never replaced.

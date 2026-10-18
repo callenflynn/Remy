@@ -1,0 +1,86 @@
+name: nightly
+# Nightly artifacts are built from the default branch HEAD. Each build
+# publishes raw binaries plus a nightly.json record carrying the EXACT
+# commit SHA they were built from, so installers can verify which commit
+# an artifact corresponds to (the rolling `nightly` release is
+# overwritten per build, but nightly.json always names its commit).
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-gnu
+            asset_os: linux
+            asset_arch: x86_64
+            asset_ext: ""
+            bin: remy
+          - os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            asset_os: linux
+            asset_arch: aarch64
+            asset_ext: ""
+            bin: remy
+          - os: macos-latest
+            rust_target: aarch64-apple-darwin
+            asset_os: macos
+            asset_arch: aarch64
+            asset_ext: ""
+            bin: remy
+          - os: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            asset_os: macos
+            asset_arch: x86_64
+            asset_ext: ""
+            bin: remy
+          - os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            asset_os: windows
+            asset_arch: x86_64
+            asset_ext: ".exe"
+            bin: remy.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+      - name: tests before publishing
+        env:
+          REMY_COMMIT_SHA: ${{ github.sha }}
+        run: cargo test --workspace
+      - name: build
+        env:
+          REMY_COMMIT_SHA: ${{ github.sha }}
+        run: cargo build --release --bin remy --target ${{ matrix.rust_target }}
+      - name: stage raw binary + checksum (no archives)
+        shell: bash
+        run: |
+          ASSET="remy-${{ matrix.asset_arch }}-${{ matrix.asset_os }}${{ matrix.asset_ext }}"
+          cp "target/${{ matrix.rust_target }}/release/${{ matrix.bin }}" "$ASSET"
+          if command -v sha256sum >/dev/null; then
+            sha256sum "$ASSET" | awk '{print $1"  '"$ASSET"'"}' > "$ASSET.sha256"
+          else
+            shasum -a 256 "$ASSET" | awk '{print $1"  '"$ASSET"'"}' > "$ASSET.sha256"
+          fi
+          printf '{"sha":"%s","date":"%s","branch":"main"}\n' \
+            "${{ github.sha }}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > nightly.json
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly
+          name: "nightly (${{ github.sha }})"
+          body: "Rolling nightly build. See nightly.json for the exact commit SHA this build was produced from. May contain regressions."
+          prerelease: true
+          files: |
+            remy-*
+            nightly.json

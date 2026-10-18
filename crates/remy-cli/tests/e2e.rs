@@ -218,6 +218,34 @@ fn memory_search_end_to_end() {
 }
 
 #[test]
+fn version_repair_and_rollback_without_backups() {
+    // All offline-safe: no network, no provider key needed.
+    let home = Home::fresh("ver");
+    let (ok, out) = home.run(&["version"], None);
+    assert!(ok, "version failed: {out}");
+    assert!(out.contains("remy "), "unexpected: {out}");
+    assert!(out.contains("channel:"), "unexpected: {out}");
+    assert!(out.contains("commit:"), "unexpected: {out}");
+    assert!(out.contains("target:"), "unexpected: {out}");
+    // Isolated HOME has no ~/remy manifest: source-checkout report.
+    assert!(out.contains("source checkout"), "unexpected: {out}");
+    let (ok, out) = home.run(&["update", "repair"], None);
+    assert!(ok, "repair failed: {out}");
+    assert!(out.contains("repair done"), "unexpected: {out}");
+    assert!(out.contains("untouched"), "unexpected: {out}");
+    // Repair is idempotent.
+    let (ok, _) = home.run(&["update", "repair"], None);
+    assert!(ok);
+    // No backups yet: honest error, not a fake rollback.
+    let (ok, out) = home.run(&["update", "rollback"], None);
+    assert!(!ok, "rollback should fail with no backups: {out}");
+    assert!(out.contains("no backups"), "unexpected: {out}");
+    let (ok, out) = home.run(&["update", "status"], None);
+    assert!(ok, "status failed: {out}");
+    assert!(out.contains("never checked"), "unexpected: {out}");
+}
+
+#[test]
 fn usage_and_approvals_and_compressnow() {
     let home = Home::fresh("misc");
     setup(&home);

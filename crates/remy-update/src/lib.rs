@@ -24,6 +24,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+pub mod home;
+
 pub const DEFAULT_API_BASE: &str = "https://api.github.com";
 pub const DEFAULT_REPO: &str = "callenflynn/Remy";
 /// Refuse downloads larger than this (release binaries are ~15 MB).
@@ -424,11 +426,37 @@ fn parse_checksum_file(text: &str, asset_name: &str) -> Result<String> {
 
 /// Install a release into `dest_exe` (full path of the `remy` binary).
 /// Raw-binary assets only (`remy-<target>` + `.sha256`): no archives, no
-/// scripts, nothing executed before verification.
+/// scripts, nothing executed before verification. The replaced binary is
+/// discarded on success (transient backup beside the destination).
+/// For rollback support, use [`install_release_keep_backup`] with the
+/// installation's `backups/` directory instead.
 pub async fn install_release(
     release: &Release,
     dest_exe: &std::path::Path,
     expected_version: &semver::Version,
+) -> Result<InstallReport> {
+    install_release_to(release, dest_exe, expected_version, None).await
+}
+
+/// Like [`install_release`], but the replaced binary is retained in
+/// `backups_dir` (pruned to [`home::KEEP_BACKUPS`]) so that
+/// `remy update rollback` can restore it. Uses the Windows-safe replace
+/// path ([`home::replace_binary`]): on Windows the running binary is
+/// renamed aside first (permitted) instead of overwritten (refused).
+pub async fn install_release_keep_backup(
+    release: &Release,
+    dest_exe: &std::path::Path,
+    expected_version: &semver::Version,
+    backups_dir: &std::path::Path,
+) -> Result<InstallReport> {
+    install_release_to(release, dest_exe, expected_version, Some(backups_dir)).await
+}
+
+async fn install_release_to(
+    release: &Release,
+    dest_exe: &std::path::Path,
+    expected_version: &semver::Version,
+    backups_dir: Option<&std::path::Path>,
 ) -> Result<InstallReport> {
     if release.version != *expected_version {
         anyhow::bail!("release {} != expected {expected_version}", release.tag);
@@ -493,32 +521,45 @@ pub async fn install_release(
     // 3. Health check the STAGED binary before it replaces anything.
     check_binary_version(&staged, expected_version)?;
     // 4. Preserve the running binary, then atomic replace.
-    let backup = parent.join(format!(
-        ".remy-backup-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-    ));
+    // 4. Preserve the running binary, then atomic replace.
+    // With a backups dir: persistent backup for `remy update rollback`
+    // (Windows-safe: rename-aside, never overwrite-in-place).
+    // Without: transient backup beside the destination, removed on success.
     let had_previous = dest_exe.exists();
-    if had_previous {
-        std::fs::copy(dest_exe, &backup).context("back up current binary")?;
-    }
-    match std::fs::rename(&staged, dest_exe) {
-        Ok(()) => {}
-        Err(e) => {
-            // Locked/permission: leave staged file + instructions, restore nothing (nothing changed).
-            let _ = std::fs::remove_file(&staged);
-            anyhow::bail!(
-                "cannot replace {} ({e}); update staged nowhere — no files changed",
-                dest_exe.display()
-            );
+    let backup: std::path::PathBuf = match backups_dir {
+        Some(dir) => home::replace_binary(dest_exe, &staged, dir)?,
+        None => {
+            let backup = parent.join(format!(
+                ".remy-backup-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis()
+            ));
+            let had_previous = dest_exe.exists();
+            if had_previous {
+                std::fs::copy(dest_exe, &backup).context("back up current binary")?;
+            }
+            match std::fs::rename(&staged, dest_exe) {
+                Ok(()) => {}
+                Err(e) => {
+                    // Locked/permission: restore nothing (nothing changed).
+                    let _ = std::fs::remove_file(&staged);
+                    anyhow::bail!(
+                        "cannot replace {} ({e}); update staged nowhere — no files changed",
+                        dest_exe.display()
+                    );
+                }
+            }
+            backup
         }
-    }
+    };
     // 5. Verify the installed binary, roll back on failure.
     match check_binary_version(dest_exe, expected_version) {
         Ok(()) => {
-            let _ = std::fs::remove_file(&backup);
+            if backups_dir.is_none() {
+                let _ = std::fs::remove_file(&backup);
+            }
             let _ = std::fs::remove_file(&staged);
             Ok(InstallReport {
                 installed_version: release.version.to_string(),
@@ -527,8 +568,13 @@ pub async fn install_release(
             })
         }
         Err(e) => {
-            if had_previous {
-                let _ = std::fs::copy(&backup, dest_exe);
+            if had_previous && backup.exists() {
+                if cfg!(windows) {
+                    let _ = std::fs::remove_file(dest_exe);
+                    let _ = std::fs::rename(&backup, dest_exe);
+                } else {
+                    let _ = std::fs::copy(&backup, dest_exe);
+                }
             }
             let _ = std::fs::remove_file(&staged);
             anyhow::bail!(
@@ -538,9 +584,13 @@ pub async fn install_release(
     }
 }
 
-/// Raw-binary asset naming: `remy-<target>` (+`.sha256`). No archives.
+/// Raw-binary asset naming: `remy-<target>` (+`.sha256`), with `.exe` on
+/// Windows (CreateProcess needs the extension). No archives.
 pub fn raw_asset_names() -> (String, String) {
-    let base = format!("remy-{}", current_target());
+    let mut base = format!("remy-{}", current_target());
+    if cfg!(windows) {
+        base.push_str(".exe");
+    }
     let sum = format!("{base}.sha256");
     (base, sum)
 }
@@ -1335,6 +1385,72 @@ mod tests {
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&out.stdout).contains("0.2.0"));
+    }
+
+    #[tokio::test]
+    async fn keep_backup_retains_replaced_binary_and_rolls_back() {
+        let (asset_name, sum_name) = raw_asset_names();
+        let good = fake_binary("0.2.0");
+        let sum = sha256_hex(&good);
+        let hub = MockHub::start("", 200).await;
+        let body = hub.releases_json(&[(
+            "v0.2.0",
+            false,
+            vec![
+                (asset_name.as_str(), "/dl/bin"),
+                (sum_name.as_str(), "/dl/sum"),
+            ],
+        )]);
+        let hub = MockHub::start(&body, 200).await;
+        hub.asset("/dl/bin", 200, good.clone());
+        hub.asset(
+            "/dl/sum",
+            200,
+            format!("{sum}  {asset_name}\n").into_bytes(),
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "remy-upd-keep-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("remy");
+        std::fs::write(&dest, fake_binary("0.1.0")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::env::set_var("REMY_UPDATE_INSECURE_HTTP", "1");
+        let mut rel = check(&hub.base, "o/r", Channel::Stable, &ver("0.1.0"))
+            .await
+            .unwrap()
+            .latest
+            .unwrap();
+        for a in &mut rel.assets {
+            if a.name == asset_name {
+                a.download_url = format!("{}/dl/bin", hub.base);
+            } else {
+                a.download_url = format!("{}/dl/sum", hub.base);
+            }
+        }
+        let backups = dir.join("backups");
+        let rep = install_release_keep_backup(&rel, &dest, &ver("0.2.0"), &backups)
+            .await
+            .unwrap();
+        assert_eq!(rep.installed_version, "0.2.0");
+        // The replaced 0.1.0 binary survives in backups/.
+        assert_eq!(home::list_backups(&backups).len(), 1);
+        // Rollback restores 0.1.0 and keeps both binaries in the set.
+        let line = home::rollback_binary(&dest, &backups).unwrap();
+        assert!(line.contains("0.1.0"), "got: {line}");
+        let out = std::process::Command::new(&dest)
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("0.1.0"));
     }
 
     #[tokio::test]

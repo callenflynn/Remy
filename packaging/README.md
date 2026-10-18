@@ -1,11 +1,18 @@
 # Packaging Remy
 
-## Native install (Linux/macOS)
+End users: see [docs/install.md](../docs/install.md) — one-line installers
+(`install.sh` for Linux/macOS, `install.ps1` for Windows), the self-contained
+`~/remy` layout, channels, updates, rollback, repair, and uninstall.
+
+## Native install from source (developers, Linux/macOS)
 ```sh
 cargo build --release
 install -m755 target/release/remy ~/.local/bin/remy
 remy setup
 ```
+
+(`packaging/install.sh` remains the minimal dev-build helper; the official
+user installer is the root `install.sh`.)
 
 ## Debian-style layout
 - binary: `/usr/local/bin/remy`

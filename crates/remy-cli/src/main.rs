@@ -118,6 +118,8 @@ enum Cmd {
         /// New name (empty = show current). Validated, persisted.
         name: Option<String>,
     },
+    /// Show installed version, channel, commit, and install root.
+    Version,
 }
 
 #[derive(Subcommand)]
@@ -182,6 +184,12 @@ enum UpdateOp {
     },
     /// Installed version, channel, latest known check.
     Status,
+    /// Restore the newest retained binary from backups/ (reversible:
+    /// the current binary is itself backed up first).
+    Rollback,
+    /// Verify install health without touching user data: recreate
+    /// missing home directories, check the binary and manifest, report.
+    Repair,
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -191,9 +199,18 @@ enum ApprovalOp {
     List,
 }
 
+/// Self-contained home root when this binary runs from a `~/remy`-style
+/// installation (see `remy-update::home`); `None` for legacy checkouts.
+fn install_home() -> Option<PathBuf> {
+    remy_update::home::resolve_home()
+}
+
 fn config_path(over: Option<PathBuf>) -> PathBuf {
     if let Some(p) = over {
         return p;
+    }
+    if let Some(root) = install_home() {
+        return remy_update::home::HomeLayout::new(&root).config_file();
     }
     let base = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
@@ -205,6 +222,9 @@ fn config_path(over: Option<PathBuf>) -> PathBuf {
 }
 
 fn data_dir() -> PathBuf {
+    if let Some(root) = install_home() {
+        return remy_update::home::HomeLayout::new(&root).data;
+    }
     let base = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".into());
@@ -212,6 +232,16 @@ fn data_dir() -> PathBuf {
         .join(".local")
         .join("share")
         .join("remy")
+}
+
+/// Where replaced binaries are retained for `remy update rollback`:
+/// `<home>/backups` for self-contained installs, else a `backups`
+/// directory next to the legacy data dir.
+fn backups_dir() -> PathBuf {
+    if let Some(root) = install_home() {
+        return remy_update::home::HomeLayout::new(&root).backups;
+    }
+    data_dir().join("backups")
 }
 
 #[tokio::main]
@@ -333,6 +363,7 @@ async fn main() -> Result<()> {
         Cmd::Plugins { op, arg } => ops::plugins(&op, arg.as_deref()),
         Cmd::Recover { op, arg } => ops::recover(&op, arg.as_deref()),
         Cmd::Identity { name } => identity_cmd(&cfg_path, name.as_deref()),
+        Cmd::Version => version_cmd(),
         Cmd::Memory { op } => memory_cmd(&cfg_path, op),
         Cmd::Skills { op } => skills_cmd(op),
         Cmd::Jobs { op } => jobs_cmd(&cfg_path, op).await,
@@ -1681,6 +1712,8 @@ async fn update_cmd(cfg_path: &std::path::Path, op: UpdateOp) -> Result<()> {
         UpdateOp::Check => update_check_cmd(cfg_path).await,
         UpdateOp::Install { version, yes } => update_install_cmd(cfg_path, version, yes).await,
         UpdateOp::Status => update_status_cmd(cfg_path),
+        UpdateOp::Rollback => update_rollback_cmd(),
+        UpdateOp::Repair => update_repair_cmd(),
     }
 }
 
@@ -1879,12 +1912,21 @@ async fn update_install_cmd(
                 }
             }
             let dest = std::env::current_exe().context("locate running binary")?;
-            let rep = remy_update::install_release(&rel, &dest, &rel.version).await?;
+            let backups = backups_dir();
+            let rep = remy_update::install_release_keep_backup(&rel, &dest, &rel.version, &backups)
+                .await?;
+            refresh_manifest_after_install(
+                &rel.version.to_string(),
+                "stable",
+                Some(rel.tag.clone()),
+                &remy_update::build_commit_sha(),
+            );
             println!(
-                "installed {} -> {} (rolled_back={})",
+                "installed {} -> {} (rolled_back={}; previous kept in {})",
                 dest.display(),
                 rep.installed_version,
-                rep.rolled_back
+                rep.rolled_back,
+                backups.display()
             );
         }
         remy_update::Channel::Nightly => {
@@ -1927,9 +1969,106 @@ async fn update_install_cmd(
                 return Ok(());
             }
             let label = remy_update::nightly::install_commit(&root, &commit, &inst)?;
+            refresh_manifest_after_install(&label, "nightly", None, &commit.sha);
             println!("nightly installed: {label} (rebuild `cargo build --release --bin remy` already ran; restart remy to use it)");
         }
     }
+    Ok(())
+}
+
+/// Best-effort manifest refresh after an install. Only applies in home
+/// mode (no manifest = legacy checkout, nothing to update). A write
+/// failure warns but never fails the install itself.
+fn refresh_manifest_after_install(version: &str, channel: &str, tag: Option<String>, commit: &str) {
+    let Some(root) = install_home() else {
+        return;
+    };
+    let mut m = match remy_update::home::InstallManifest::read(&root) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("warning: cannot read manifest (leaving it unchanged): {e:#}");
+            return;
+        }
+    };
+    m.version = version.into();
+    m.channel = channel.into();
+    m.tag = tag;
+    m.commit = commit.into();
+    if let Err(e) = m.write(&root) {
+        eprintln!("warning: cannot update manifest: {e:#}");
+    }
+}
+
+fn version_cmd() -> Result<()> {
+    println!("remy {}", env!("CARGO_PKG_VERSION"));
+    let cfg_path = config_path(None);
+    let cfg = remy_core::RemyConfig::load(&cfg_path).unwrap_or_default();
+    println!("channel: {} (repo {})", cfg.update.channel, cfg.update.repo);
+    println!("commit: {}", remy_update::build_commit_sha());
+    println!("target: {}", remy_update::current_target());
+    match install_home() {
+        Some(root) => {
+            println!("install: {} (self-contained)", root.display());
+            match remy_update::home::InstallManifest::read(&root) {
+                Ok(m) => println!(
+                    "manifest: {} {} tag={} commit={} installed_at={}",
+                    m.version,
+                    m.channel,
+                    m.tag.as_deref().unwrap_or("-"),
+                    if m.commit.is_empty() {
+                        "-".to_string()
+                    } else {
+                        m.commit.clone()
+                    },
+                    m.installed_at
+                ),
+                Err(e) => println!("manifest: unreadable ({e:#})"),
+            }
+        }
+        None => println!("install: source checkout (no ~/remy manifest)"),
+    }
+    Ok(())
+}
+
+fn update_rollback_cmd() -> Result<()> {
+    let dest = std::env::current_exe().context("locate running binary")?;
+    let backups = backups_dir();
+    let line = remy_update::home::rollback_binary(&dest, &backups)?;
+    println!("rolled back to: {line}");
+    println!(
+        "restart remy to run the restored binary (the replaced one was kept in {})",
+        backups.display()
+    );
+    Ok(())
+}
+
+fn update_repair_cmd() -> Result<()> {
+    // Recreate missing directories; never delete or modify user data.
+    if let Some(root) = install_home() {
+        let layout = remy_update::home::HomeLayout::new(&root);
+        layout.ensure()?;
+        println!("directories ok under {}", root.display());
+        match remy_update::home::InstallManifest::read(&root) {
+            Ok(m) => println!("manifest ok: {} {} ({})", m.version, m.channel, m.target),
+            Err(e) => println!("manifest PROBLEM: {e:#}"),
+        }
+    } else {
+        std::fs::create_dir_all(data_dir())?;
+        std::fs::create_dir_all(backups_dir())?;
+        println!("directories ok (legacy layout; no manifest)");
+    }
+    // The binary must at least answer --version.
+    let exe = std::env::current_exe().context("locate running binary")?;
+    let out = std::process::Command::new(&exe)
+        .arg("--version")
+        .output()
+        .context("run --version")?;
+    if out.status.success() {
+        println!("binary ok: {}", String::from_utf8_lossy(&out.stdout).trim());
+    } else {
+        anyhow::bail!("binary health check failed (exit {})", out.status);
+    }
+    println!("repair done (user data untouched)");
     Ok(())
 }
 
