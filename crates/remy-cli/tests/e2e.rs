@@ -1,0 +1,166 @@
+//! End-to-end tests through the compiled `remy` binary with an isolated
+//! HOME. These exercise real user workflows, not library internals.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn remy_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_remy"))
+}
+
+struct Home {
+    dir: PathBuf,
+}
+
+impl Home {
+    fn fresh(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "remy-e2e-{}-{}",
+            name,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self { dir }
+    }
+    fn cmd(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(remy_bin());
+        c.args(args)
+            .env("HOME", &self.dir)
+            .env("USERPROFILE", &self.dir);
+        c
+    }
+    fn run(&self, args: &[&str], stdin: Option<&str>) -> (bool, String) {
+        let mut c = self.cmd(args);
+        if stdin.is_some() {
+            c.stdin(Stdio::piped());
+        }
+        c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = c.spawn().expect("spawn remy");
+        if let Some(input) = stdin {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+        }
+        let out = child.wait_with_output().expect("wait");
+        let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+        text.push_str(&String::from_utf8_lossy(&out.stderr));
+        (out.status.success(), text)
+    }
+}
+
+fn setup(home: &Home) {
+    // interface, provider, model, vault(empty=default), compression
+    // provider, compression model, threshold, discord
+    let answers = "tui\nopenai\ngpt-4o\n\nopenai\ngpt-4o-mini\n40000\nN\n";
+    let (ok, out) = home.run(&["setup"], Some(answers));
+    assert!(ok, "setup failed: {out}");
+    assert!(out.contains("setup complete"), "unexpected: {out}");
+}
+
+#[test]
+fn setup_then_doctor_then_chat_roundtrip() {
+    let home = Home::fresh("chat");
+    setup(&home);
+    let (ok, out) = home.run(&["doctor"], None);
+    assert!(ok, "doctor failed: {out}");
+    assert!(out.contains("vault ok"), "unexpected: {out}");
+    // Chat persists across restarts: send a message, restart (new process),
+    // list must show the conversation.
+    let (ok, _) = home.run(&["chat"], Some("hello persistent world\n"));
+    assert!(ok);
+    let (ok, out) = home.run(&["chat"], Some("/list\n"));
+    assert!(ok, "chat list failed: {out}");
+    assert!(out.contains("chat"), "conversation missing: {out}");
+}
+
+#[test]
+fn export_import_roundtrip() {
+    let home = Home::fresh("export");
+    setup(&home);
+    let (ok, _) = home.run(&["chat"], Some("export me please\n"));
+    assert!(ok);
+    let target = home.dir.join("conv.json");
+    let (ok, out) = home.run(&["export", target.to_str().unwrap()], None);
+    assert!(ok, "export failed: {out}");
+    assert!(Path::new(&target).exists());
+    // Delete the conversation via chat, then re-import and find it again.
+    let (ok, out) = home.run(&["chat"], Some("/list\n"));
+    assert!(ok);
+    // Lines carry the "> " prompt prefix; find the hex id token itself.
+    let id: String = out
+        .split_whitespace()
+        .find(|t| t.len() >= 8 && t.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        .map(|s| s.to_string())
+        .expect("conversation id");
+    let (ok, _) = home.run(&["chat"], Some(&format!("/delete {}\n", &id[..8])));
+    assert!(ok);
+    let (ok, out) = home.run(&["import", target.to_str().unwrap()], None);
+    assert!(ok, "import failed: {out}");
+    assert!(out.contains("imported"));
+}
+
+#[test]
+fn jobs_persist_across_processes() {
+    let home = Home::fresh("jobs");
+    setup(&home);
+    let (ok, out) = home.run(
+        &["jobs", "add", "review", "daily 02:00", "vault review"],
+        None,
+    );
+    assert!(ok, "add failed: {out}");
+    // A NEW process must see the job (SQLite persistence, not memory).
+    let (ok, out) = home.run(&["jobs", "list"], None);
+    assert!(ok, "list failed: {out}");
+    assert!(out.contains("review"), "job lost across processes: {out}");
+    let id = out
+        .split_whitespace()
+        .find(|t| t.len() >= 8 && t.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        .map(|s| s.to_string())
+        .unwrap();
+    let (ok, out) = home.run(&["jobs", "run", &id[..8]], None);
+    assert!(ok, "run failed: {out}");
+    let (ok, _) = home.run(&["jobs", "remove", &id[..8]], None);
+    assert!(ok);
+    let (ok, out) = home.run(&["jobs", "list"], None);
+    assert!(ok);
+    assert!(!out.contains("review"));
+}
+
+#[test]
+fn memory_search_end_to_end() {
+    let home = Home::fresh("memory");
+    setup(&home);
+    let vault = home.dir.join("Documents").join("Remy Vault");
+    std::fs::write(
+        vault.join("Projects").join("E2E.md"),
+        "# E2E Project\n\nUses [[ferrite-core]] for persistence.\n",
+    )
+    .unwrap();
+    let (ok, out) = home.run(&["memory", "search", "ferrite-core"], None);
+    assert!(ok, "search failed: {out}");
+    assert!(out.contains("E2E Project"), "note not found: {out}");
+    let (ok, out) = home.run(&["memory", "maintain"], None);
+    assert!(ok, "maintain failed: {out}");
+    assert!(out.contains("Review only"), "unexpected: {out}");
+}
+
+#[test]
+fn usage_and_approvals_and_compressnow() {
+    let home = Home::fresh("misc");
+    setup(&home);
+    let (ok, out) = home.run(&["usage"], None);
+    assert!(ok, "usage failed: {out}");
+    assert!(out.contains("threshold=40000"), "unexpected: {out}");
+    let (ok, _) = home.run(&["approvals", "list"], None);
+    assert!(ok);
+    // No conversations yet: honest error, not a fake success.
+    let (ok, out) = home.run(&["compress"], None);
+    assert!(!ok, "compress should fail with no conversations: {out}");
+}

@@ -1,0 +1,12 @@
+[package]
+name = "remy-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+remy-core = { workspace = true }
+async-trait = { workspace = true }

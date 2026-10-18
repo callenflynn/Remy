@@ -1,0 +1,62 @@
+[workspace]
+members = [
+  "crates/remy-core",
+  "crates/remy-store",
+  "crates/remy-providers",
+  "crates/remy-compression",
+  "crates/remy-memory",
+  "crates/remy-security",
+  "crates/remy-tools",
+  "crates/remy-skills",
+  "crates/remy-subagents",
+  "crates/remy-messaging",
+  "crates/remy-mcp",
+  "crates/remy-browser",
+  "crates/remy-scheduler",
+  "crates/remy-tui",
+  "crates/remy-gui",
+  "crates/remy-cli",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Remy Project"]
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+rusqlite = { version = "0.31", features = ["bundled"] }
+reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls"], default-features = false }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+regex = "1"
+walkdir = "2"
+pulldown-cmark = "0.12"
+thiserror = "1"
+anyhow = "1"
+async-trait = "0.1"
+futures = "0.3"
+tokio-tungstenite = "0.26"
+remy-core = { path = "crates/remy-core" }
+remy-store = { path = "crates/remy-store" }
+remy-providers = { path = "crates/remy-providers" }
+remy-compression = { path = "crates/remy-compression" }
+remy-memory = { path = "crates/remy-memory" }
+remy-security = { path = "crates/remy-security" }
+remy-tools = { path = "crates/remy-tools" }
+remy-skills = { path = "crates/remy-skills" }
+remy-subagents = { path = "crates/remy-subagents" }
+remy-messaging = { path = "crates/remy-messaging" }
+remy-mcp = { path = "crates/remy-mcp" }
+remy-browser = { path = "crates/remy-browser" }
+remy-scheduler = { path = "crates/remy-scheduler" }
+remy-tui = { path = "crates/remy-tui" }
+remy-gui = { path = "crates/remy-gui" }
