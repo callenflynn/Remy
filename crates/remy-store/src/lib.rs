@@ -16,9 +16,17 @@ pub mod schema {
         "CREATE TABLE IF NOT EXISTS subagents(id TEXT PRIMARY KEY, parent_conversation TEXT NOT NULL, task TEXT NOT NULL, status TEXT NOT NULL, result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY, tool TEXT NOT NULL, args TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, name TEXT NOT NULL, schedule TEXT NOT NULL, task TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, last_run TEXT, created_at TEXT NOT NULL)",
+        // Run timestamp for due/dedup logic (last_run keeps the status text for display).
         "CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT NOT NULL, path TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS usage_records(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS audit_events(id TEXT PRIMARY KEY, kind TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, goal TEXT NOT NULL, conversation_id TEXT NOT NULL, status TEXT NOT NULL, plan_version INTEGER NOT NULL DEFAULT 1, provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT)",
+        "CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), title TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', deps TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3, provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', routing_reason TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cost_cents INTEGER NOT NULL DEFAULT 0, evidence TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', idempotency_key TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS usage_events(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL DEFAULT '', run_id TEXT NOT NULL DEFAULT '', task_id TEXT NOT NULL DEFAULT '', agent_id TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0, reasoning_tokens INTEGER NOT NULL DEFAULT 0, estimated INTEGER NOT NULL DEFAULT 0, estimate_source TEXT NOT NULL DEFAULT '', cost_cents INTEGER NOT NULL DEFAULT 0, cost_estimated INTEGER NOT NULL DEFAULT 1, latency_ms INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL DEFAULT 'ok', retries INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS checkpoints(run_id TEXT NOT NULL, plan_version INTEGER NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(run_id, plan_version))",
+        "CREATE TABLE IF NOT EXISTS learned_outcomes(id TEXT PRIMARY KEY, category TEXT NOT NULL, approach TEXT NOT NULL, provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', succeeded INTEGER NOT NULL DEFAULT 0, verified INTEGER NOT NULL DEFAULT 0, evidence TEXT NOT NULL DEFAULT '', failure_cause TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS lessons(id TEXT PRIMARY KEY, summary TEXT NOT NULL, category TEXT NOT NULL DEFAULT '', supporting TEXT NOT NULL DEFAULT '[]', confidence REAL NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS plugin_records(name TEXT PRIMARY KEY, version TEXT NOT NULL, status TEXT NOT NULL, path TEXT NOT NULL, capabilities TEXT NOT NULL DEFAULT '[]')",
         "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(path, title, body)",
     ];
 }
@@ -50,6 +58,16 @@ pub type LoadedMessage = (
 );
 /// One persisted job: (id, name, schedule, task, enabled, last_run).
 pub type JobRow = (String, String, String, String, bool, Option<String>);
+/// Full job row: JobRow + last run timestamp.
+pub type JobRowFull = (
+    String,
+    String,
+    String,
+    String,
+    bool,
+    Option<String>,
+    Option<DateTime<Utc>>,
+);
 /// Latest compression checkpoint: (id, before_tokens, after_tokens, summary).
 pub type CompressionCheckpoint = (String, i64, i64, String);
 /// One imported message: (id, role, content, tool_call_id, tool_name).
@@ -89,6 +107,9 @@ impl Store {
         for m in schema::MIGRATIONS {
             c.execute_batch(m)?;
         }
+        // Additive migration for pre-existing databases: ignore when the
+        // column already exists so upgrades never fail.
+        let _ = c.execute_batch("ALTER TABLE jobs ADD COLUMN last_at TEXT");
         // session search FTS over messages (best-effort, separate from notes_fts)
         let _ = c.execute_batch(
             "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(conversation_id, content)",
@@ -352,8 +373,48 @@ impl Store {
 
     pub fn set_job_run(&self, id: &str, status: &str) -> Result<()> {
         let c = self.conn.lock().unwrap();
-        c.execute("UPDATE jobs SET last_run=? WHERE id=?", params![status, id])?;
+        c.execute(
+            "UPDATE jobs SET last_run=?, last_at=? WHERE id=?",
+            params![status, Utc::now().to_rfc3339(), id],
+        )?;
         Ok(())
+    }
+
+    pub fn set_job_enabled(&self, id: &str, on: bool) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        let n = c.execute(
+            "UPDATE jobs SET enabled=? WHERE id=?",
+            params![on as i64, id],
+        )?;
+        if n == 0 {
+            anyhow::bail!("unknown job");
+        }
+        Ok(())
+    }
+
+    /// Full job rows for the scheduler: (id, name, schedule, task,
+    /// enabled, last status text, last run timestamp).
+    pub fn list_jobs_full(&self) -> Result<Vec<JobRowFull>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT id, name, schedule, task, enabled, last_run, last_at FROM jobs ORDER BY name",
+        )?;
+        let rows = st
+            .query_map([], |r| {
+                let at: Option<String> = r.get(6)?;
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get::<_, i64>(4)? != 0,
+                    r.get(5)?,
+                    at.and_then(|s| s.parse::<DateTime<Utc>>().ok()),
+                ))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(rows)
     }
 
     pub fn remove_job(&self, id: &str) -> Result<()> {
@@ -430,6 +491,208 @@ impl Store {
         Ok(id.to_string())
     }
 
+    // ---- Orchestration: runs / tasks (transactional, no silent overwrite) ----
+    pub fn save_run(
+        &self,
+        id: &str,
+        goal: &str,
+        conv: &str,
+        status: &str,
+        plan_version: i64,
+    ) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        let now = Utc::now().to_rfc3339();
+        c.execute("INSERT INTO runs(id,goal,conversation_id,status,plan_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, plan_version=excluded.plan_version, updated_at=excluded.updated_at",
+            params![id, goal, conv, status, plan_version, now, now])?;
+        Ok(())
+    }
+    /// CAS update: only writes when the current status matches `expected`.
+    pub fn cas_run_status(&self, id: &str, expected: &str, next: &str) -> Result<bool> {
+        let c = self.conn.lock().unwrap();
+        let n = c.execute(
+            "UPDATE runs SET status=?, updated_at=? WHERE id=? AND status=?",
+            params![next, Utc::now().to_rfc3339(), id, expected],
+        )?;
+        Ok(n == 1)
+    }
+    pub fn get_run(&self, id: &str) -> Result<Option<(String, String, String, i64)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st =
+            c.prepare("SELECT goal, conversation_id, status, plan_version FROM runs WHERE id=?")?;
+        let rows: Vec<(String, String, String, i64)> = st
+            .query_map(params![id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(rows.into_iter().next())
+    }
+    pub fn interrupted_runs(&self) -> Result<Vec<(String, String)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, goal FROM runs WHERE status IN ('pending','running','awaitingapproval') ORDER BY updated_at DESC")?;
+        let rows: Vec<(String, String)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(rows)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_task(
+        &self,
+        id: &str,
+        run: &str,
+        title: &str,
+        instructions: &str,
+        role: &str,
+        deps: &str,
+        status: &str,
+    ) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        let now = Utc::now().to_rfc3339();
+        c.execute("INSERT INTO tasks(id,run_id,title,instructions,role,deps,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, instructions=excluded.instructions, status=excluded.status, updated_at=excluded.updated_at",
+            params![id, run, title, instructions, role, deps, status, now, now])?;
+        Ok(())
+    }
+    pub fn cas_task_status(&self, id: &str, expected: &str, next: &str) -> Result<bool> {
+        let c = self.conn.lock().unwrap();
+        let n = c.execute(
+            "UPDATE tasks SET status=?, updated_at=? WHERE id=? AND status=?",
+            params![next, Utc::now().to_rfc3339(), id, expected],
+        )?;
+        Ok(n == 1)
+    }
+    pub fn list_tasks(&self, run: &str) -> Result<Vec<(String, String, String)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT id, title, status FROM tasks WHERE run_id=? ORDER BY created_at, rowid",
+        )?;
+        let rows: Vec<(String, String, String)> = st
+            .query_map(params![run], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(rows)
+    }
+    pub fn record_task_evidence(&self, id: &str, evidence: &str, status: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "UPDATE tasks SET evidence=?, status=?, updated_at=? WHERE id=?",
+            params![evidence, status, Utc::now().to_rfc3339(), id],
+        )?;
+        Ok(())
+    }
+    // ---- Usage events (rich, no double-count: one row per request) ----
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_usage_event(
+        &self,
+        id: &str,
+        conv: &str,
+        run: &str,
+        task: &str,
+        agent: &str,
+        provider: &str,
+        model: &str,
+        input: i64,
+        output: i64,
+        cost_cents: i64,
+        cost_estimated: bool,
+        latency_ms: i64,
+        outcome: &str,
+    ) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("INSERT INTO usage_events(id,conversation_id,run_id,task_id,agent_id,provider,model,input_tokens,output_tokens,cost_cents,cost_estimated,latency_ms,outcome,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![id, conv, run, task, agent, provider, model, input, output, cost_cents, cost_estimated as i32, latency_ms, outcome, Utc::now().to_rfc3339()])?;
+        Ok(())
+    }
+    /// (day, tokens, cents, requests) sorted, for dashboard charts/heatmap.
+    pub fn usage_by_day(
+        &self,
+        start: Option<&str>,
+        end: Option<&str>,
+    ) -> Result<Vec<(String, i64, i64, i64)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT substr(created_at,1,10) as day, SUM(input_tokens+output_tokens), SUM(cost_cents), COUNT(*) FROM usage_events GROUP BY day ORDER BY day")?;
+        let raw: Vec<(String, Option<i64>, Option<i64>, i64)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .filter_map(|r| r.ok())
+            .collect();
+        let rows = raw;
+        Ok(rows
+            .into_iter()
+            .filter(|(d, _, _, _)| {
+                if let Some(s) = start {
+                    if d.as_str() < s {
+                        return false;
+                    }
+                }
+                if let Some(e) = end {
+                    if d.as_str() > e {
+                        return false;
+                    }
+                }
+                true
+            })
+            .map(|(d, t, cc, n)| (d, t.unwrap_or(0), cc.unwrap_or(0), n))
+            .collect())
+    }
+    pub fn usage_totals(&self) -> Result<(i64, i64, i64)> {
+        let c = self.conn.lock().unwrap();
+        let r: (Option<i64>, Option<i64>, i64) = c.query_row("SELECT SUM(input_tokens+output_tokens), SUM(cost_cents), COUNT(*) FROM usage_events", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap_or((None, None, 0));
+        Ok((r.0.unwrap_or(0), r.1.unwrap_or(0), r.2))
+    }
+    // ---- Checkpoints ----
+    pub fn save_checkpoint(&self, run: &str, plan_version: i64, body: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("INSERT INTO checkpoints(run_id,plan_version,body,created_at) VALUES(?,?,?,?) ON CONFLICT(run_id,plan_version) DO UPDATE SET body=excluded.body, created_at=excluded.created_at",
+            params![run, plan_version, body, Utc::now().to_rfc3339()])?;
+        Ok(())
+    }
+    pub fn latest_checkpoint(&self, run: &str) -> Result<Option<String>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT body FROM checkpoints WHERE run_id=? ORDER BY plan_version DESC LIMIT 1",
+        )?;
+        let row: Option<String> = st
+            .query_map(params![run], |r| r.get(0))?
+            .filter_map(|r| r.ok())
+            .next();
+        Ok(row)
+    }
+    // ---- Learning ----
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_learned(
+        &self,
+        id: &str,
+        category: &str,
+        approach: &str,
+        succeeded: bool,
+        verified: bool,
+        evidence: &str,
+        cause: &str,
+    ) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("INSERT OR REPLACE INTO learned_outcomes(id,category,approach,succeeded,verified,evidence,failure_cause,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            params![id, category, approach, succeeded as i32, verified as i32, evidence, cause, Utc::now().to_rfc3339()])?;
+        Ok(())
+    }
+    pub fn list_plugins(&self) -> Result<Vec<(String, String, String)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT name, version, status FROM plugin_records ORDER BY name")?;
+        let rows: Vec<(String, String, String)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(rows)
+    }
+    pub fn list_lessons(&self) -> Result<Vec<(String, String, bool)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st =
+            c.prepare("SELECT id, summary, enabled FROM lessons ORDER BY created_at DESC")?;
+        let rows: Vec<(String, String, bool)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(rows)
+    }
     pub fn total_usage(&self) -> Result<(i64, i64)> {
         let c = self.conn.lock().unwrap();
         let r: (Option<i64>, Option<i64>) = c

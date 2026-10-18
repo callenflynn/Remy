@@ -32,4 +32,7 @@ remy-mcp = { workspace = true }
 remy-browser = { workspace = true }
 remy-scheduler = { workspace = true }
 remy-tui = { workspace = true }
-remy-gui = { workspace = true }
+remy-gui = { workspace = true, features = ["display"] }
+remy-update = { workspace = true }
+remy-orchestration = { workspace = true }
+semver = { workspace = true }

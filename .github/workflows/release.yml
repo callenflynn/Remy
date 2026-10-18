@@ -1,0 +1,44 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-gnu
+            asset_os: linux
+            asset_arch: x86_64
+          - os: macos-latest
+            rust_target: aarch64-apple-darwin
+            asset_os: macos
+            asset_arch: aarch64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+      - name: build
+        env:
+          REMY_COMMIT_SHA: ${{ github.sha }}
+        run: cargo build --release --bin remy --target ${{ matrix.rust_target }}
+      - name: stage raw binary + checksum (no archives)
+        run: |
+          ASSET="remy-${{ matrix.asset_arch }}-${{ matrix.asset_os }}"
+          cp "target/${{ matrix.rust_target }}/release/remy" "$ASSET"
+          if command -v sha256sum >/dev/null; then
+            sha256sum "$ASSET" | awk '{print $1"  '"$ASSET"'"}' > "$ASSET.sha256"
+          else
+            shasum -a 256 "$ASSET" | awk '{print $1"  '"$ASSET"'"}' > "$ASSET.sha256"
+          fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            remy-*
+          generate_release_notes: true
+          prerelease: false

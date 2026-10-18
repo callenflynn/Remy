@@ -14,4 +14,5 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
+remy-core = { workspace = true }
 remy-tools = { workspace = true }

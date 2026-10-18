@@ -106,19 +106,108 @@ credential/service — no claim of passing).
 
 ## K. Tools/MCP/browser/terminal — verified except live browser (blocked)
 - Registration/discovery/validation/timeouts/bounds: registry + tool tests.
-- Background jobs real (spawn/list/kill/reap): `background_start_list_stop`.
+- Background jobs real (spawn/list/kill/reap): `background_start_list_stop`;
+  job table is now backend-owned and shared across turns (was: per-turn
+  table dropped its children as orphans) with shutdown kill-all at the
+  TerminateChildren phase: `shared_jobs_survive_across_registries`.
 - MCP: discovery/filter/spawn + gate composition (adversarial #4).
-- Browser: CDP builders + untrusted-text extraction test; live Chromium
-  session: BLOCKED (no browser in env) — not claimed.
+- Browser: real CDP transport (id correlation, events, timeouts) +
+  untrusted-text extraction + gated tool set registered ONLY when
+  `[browser] cdp_url` connects (`all_tools_register_against_mock_cdp`);
+  live Chromium session: BLOCKED (no browser in env) — not claimed.
 - Skills: agentskills.io load/validate/activate; invalid rejected
   (`rejects_bad_names`, discover test).
 
 ## L. Setup/reliability — verified
 - `remy setup` e2e on clean HOME; `remy doctor`; corrupt config is an
-  actionable error (`corrupt_config_is_a_recoverable_error`).
+  actionable error (`corrupt_config_is_a_recoverable_error`); sparse
+  tables keep per-key defaults instead of failing the file
+  (`partial_tables_keep_their_defaults` — previously a partial `[update]`
+  (or any) section silently reset the ENTIRE config to defaults).
 - Jobs persist across processes (e2e); dangerous unattended tasks held for
   review (`jobs run`).
 - Export/import real JSON roundtrip (e2e); packaging documented.
+
+## M. Updates (Stable/Nightly) — verified except live GitHub (blocked: no network fixtures beyond mocks)
+- Separate selection logic: stable reads releases (prerelease flag AND tag
+  shape filtered; nightly must use the commits API — enforced by bail).
+  Tests: `newer_stable_detected_prereleases_skipped`, `stable_tag_filter`,
+  `nightly_tracks_head_commit_not_releases` (mock repo+commits API: SHA,
+  date, message display; up-to-date by full/short SHA; empty list and rate
+  limits are errors, never “up to date”).
+- Channel management: `remy update channel|check|install|status`;
+  transitions via `base_transition` (nightly↔stable downgrade detection).
+  Tests: `transitions_compare_base_versions`, `channel_parse_roundtrip`,
+  `nightly_label_embeds_short_sha`, config roundtrip
+  (`update_channel_defaults_stable_manual_install`).
+- Safety: checksum-gated raw-binary install with stage→health→atomic
+  replace→verify→rollback (tests: verify-then-replace, mismatch keeps old
+  binary, missing checksum fails closed); nightly pins the exact SHA
+  (remote-moved aborts), refuses dirty trees incl. untracked files, rolls
+  back the commit on build failure (`nightly_build_failure_rolls_back_commit`
+  on a real clone, `nightly_install_refuses_untracked_files`).
+- Hooks: `remy doctor` updates line, GUI settings channel buttons +
+  downgrade confirm + check button (`channel_switch_stages_downgrade_until_confirmed`,
+  `gui_engine_channel_switch_persists`), 24h auto-check with install OFF
+  by default. Release workflow ships `remy-<arch>-<os>` + `.sha256`
+  (`.github/workflows/release.yml`, raw binaries only).
+- Live end-to-end (2026-10-18, local mock GitHub API + real `remy`
+  binary): `update check` found v0.2.0 while ignoring v0.3.0-beta;
+  `update install --yes` verified checksum, staged, health-checked,
+  atomically replaced, and cleaned the backup (binary reported 0.2.0);
+  corrupted asset refused with the binary untouched; nightly `check`
+  displayed SHA/date/message and channel switching showed the right
+  transitions. True api.github.com traffic: BLOCKED (no network) —
+  never claimed. Nightly binary artifacts + artifact signatures: future
+  work (updater refuses archives; documented in `docs/updates.md`).
+
+## N. Orchestration, routing, budgets, dashboard, hybrid memory, learning, plugins, recovery — verified
+- Shared state: `remy-orchestration::state` (Run/Task with validated
+  Pending/Ready/Running/Succeeded/Failed/Blocked/Cancelled/AwaitingApproval)
+  + `remy-store` runs/tasks/checkpoints/usage_events/learned/lessons/plugins
+  tables with CAS updates (no silent overwrite). Tests: state transitions,
+  store roundtrips.
+- Planner: DAG validation rejects cycles/unknown deps/size; ready() never
+  returns dependents early; bounded retries with backoff; replan preserves
+  succeeded evidence; cancellation stops scheduling. Tests: planner unit tests.
+- Coordinator (default OFF): independent tasks run concurrently up to
+  max_parallel; evidence required ("done" rejected); budgets enforced;
+  cancellation propagates. Tests: disabled_spawns_nothing,
+  independent_run_concurrently, evidence_required, cancellation_stops.
+- Routing (default OFF): default model + per-category rules with priorities;
+  OFF always uses default; ON classifies and records reason; ineligible
+  rules fall back with explanation; missing creds are actionable errors;
+  bounded failover never retries after side effects. Tests: routing unit tests.
+  `remy route <text>` shows provider/model/reason.
+- Budgets/usage: one row per request (no double-count); estimated costs
+  labeled; hard limits deny new work; retries/subagents count toward parent.
+  Dashboard totals match fixtures. Tests: budgets + analytics aggregation.
+- Dashboard: `remy dashboard` + GUI settings page show real persisted usage
+  (tokens/cost/requests, heatmap, series, recent convs/runs); empty history
+  renders "no usage yet" (no fabricated numbers); filters change queries.
+  Tests: heatmap buckets, fill_range empty days, filters_change_results.
+- Hybrid memory: keyword (0.35) + TF-IDF (0.25) + graph (0.15) + recency
+  (0.10) + confidence (0.15), verified +0.2 floor; deterministic, bounded,
+  deduped, provenance strings. Works without embeddings (keyword fallback).
+  Tests: hybrid unit tests.
+- Learning: observed outcomes separate from lessons; verified success needs
+  evidence; >=3 verified before suggestion; lessons start disabled;
+  inspect/disable/delete/revert; identical failures deduped; never changes
+  default model/assignments/permissions. Tests: learning unit tests.
+- Plugins: manifest validation rejects bad names/versions/traversal/deps;
+  risky capabilities flagged but still gated at runtime; install confined to
+  root/name; remove deletes only the plugin dir. Tests: plugin unit tests.
+- Checkpoints: versioned JSON with tasks/artifacts/routing/budgets/approvals/
+  idempotency keys; corrupt/incompatible fails safe preserving last valid;
+  resume skips verified, confirms unverifiable side effects. Tests:
+  checkpoint roundtrip + corrupt_fails_safe. `remy recover list|show|resume`.
+- Config: `[orchestration]` enabled=false, `[routing]` auto_routing=false
+  verified by `orchestration_and_routing_default_off`; old configs migrate
+  without loss.
+- Security: coordinator workers use gated tools only (no self-approval);
+  plugin perms enforced at execution; budgets apply to retries/subagents;
+  shell prefix attacks still blocked by central gate; credentials never in
+  logs/dashboard (env names only).
 
 ## Performance (release, this machine)
 - Idle TUI: ~10.5 MB RSS, 0.0% CPU (targets <150 MB / <1%: met with margin).

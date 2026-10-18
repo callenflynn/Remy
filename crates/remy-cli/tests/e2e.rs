@@ -56,12 +56,17 @@ impl Home {
 }
 
 fn setup(home: &Home) {
-    // interface, provider, model, vault(empty=default), compression
-    // provider, compression model, threshold, discord
-    let answers = "tui\nopenai\ngpt-4o\n\nopenai\ngpt-4o-mini\n40000\nN\n";
+    // agent name, interface, provider, model, base_url(empty),
+    // api_key_env(empty), vault(empty=default), compression provider,
+    // compression model, threshold, discord
+    let answers = "E2EAgent\ntui\nopenai\ngpt-4o\n\n\n\nopenai\ngpt-4o-mini\n40000\nN\n";
     let (ok, out) = home.run(&["setup"], Some(answers));
     assert!(ok, "setup failed: {out}");
     assert!(out.contains("setup complete"), "unexpected: {out}");
+    assert!(
+        out.contains("E2EAgent"),
+        "naming step missing from setup: {out}"
+    );
 }
 
 #[test]
@@ -78,6 +83,67 @@ fn setup_then_doctor_then_chat_roundtrip() {
     let (ok, out) = home.run(&["chat"], Some("/list\n"));
     assert!(ok, "chat list failed: {out}");
     assert!(out.contains("chat"), "conversation missing: {out}");
+}
+
+#[test]
+fn agent_naming_persists_and_is_used() {
+    let home = Home::fresh("identity");
+    setup(&home);
+    // Persisted across processes: config carries the name.
+    let cfg = std::fs::read_to_string(home.dir.join(".config").join("remy").join("config.toml"))
+        .expect("config saved by setup");
+    assert!(cfg.contains("E2EAgent"), "name not persisted: {cfg}");
+    // Returning user is not re-asked: piped chat shows no naming prompt.
+    let (ok, out) = home.run(&["chat"], Some("/list\n"));
+    assert!(ok, "chat failed: {out}");
+    assert!(
+        !out.contains("Name your agent"),
+        "re-asked after save: {out}"
+    );
+    // Doctor reports the effective identity.
+    let (ok, out) = home.run(&["doctor"], None);
+    assert!(ok, "doctor failed: {out}");
+    assert!(out.contains("E2EAgent"), "identity missing: {out}");
+    // `identity` shows the exact system block the agent receives.
+    let (ok, out) = home.run(&["identity"], None);
+    assert!(ok, "identity failed: {out}");
+    assert!(out.contains("E2EAgent") && out.contains("YOUR OWN name"));
+}
+
+#[test]
+fn rename_applies_to_future_chats_without_losing_history() {
+    let home = Home::fresh("rename");
+    setup(&home);
+    let (ok, _) = home.run(&["chat"], Some("remember me\n"));
+    assert!(ok);
+    let (ok, out) = home.run(&["identity", "Renamed"], None);
+    assert!(ok, "rename failed: {out}");
+    assert!(out.contains("Renamed"));
+    let (ok, out) = home.run(&["identity"], None);
+    assert!(ok);
+    assert!(out.contains("Renamed") && !out.contains("E2EAgent"));
+    // History survives the rename.
+    let (ok, out) = home.run(&["chat"], Some("/list\n"));
+    assert!(ok);
+    assert!(out.contains("chat"), "history lost after rename: {out}");
+}
+
+#[test]
+fn piped_chat_without_setup_saves_nothing() {
+    // Non-interactive first run: default used transiently, nothing saved,
+    // so a later interactive launch still onboards.
+    let home = Home::fresh("fresh-pipe");
+    let (ok, _) = home.run(&["chat"], Some("hello\n"));
+    assert!(ok);
+    assert!(
+        !home
+            .dir
+            .join(".config")
+            .join("remy")
+            .join("config.toml")
+            .exists(),
+        "piped chat must not invent a saved identity"
+    );
 }
 
 #[test]

@@ -56,11 +56,19 @@ impl Registry {
     }
 
     pub fn with_defaults(workdir: &std::path::Path) -> Self {
+        Self::with_shared_jobs(workdir, &terminal::Jobs::shared())
+    }
+    /// Registry over a caller-owned background-job table, so jobs survive
+    /// across turns and shutdown can kill them (see [`terminal::Jobs`]).
+    pub fn with_shared_jobs(
+        workdir: &std::path::Path,
+        jobs: &std::sync::Arc<terminal::Jobs>,
+    ) -> Self {
         let mut r = Self::new();
         for t in FsTools::all(workdir) {
             r.register(t);
         }
-        for t in TerminalTools::all(workdir) {
+        for t in TerminalTools::all_shared(workdir, jobs) {
             r.register(t);
         }
         for t in ProductivityTools::all() {

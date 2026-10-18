@@ -114,6 +114,9 @@ pub struct DelegateTool {
     sched: std::sync::Arc<Scheduler>,
     worker: std::sync::Arc<dyn Worker>,
     default_timeout_secs: u64,
+    /// Primary agent's name for subagent identity headers. Never written
+    /// here — delegation cannot overwrite the primary's configured name.
+    primary_name: String,
 }
 
 impl DelegateTool {
@@ -126,7 +129,14 @@ impl DelegateTool {
             sched,
             worker,
             default_timeout_secs,
+            primary_name: remy_core::identity::default_agent_name(),
         }
+    }
+    /// Name the primary agent delegates from (usually the configured
+    /// `agent_name`). Scoped to this tool; the stored config is untouched.
+    pub fn with_primary_name(mut self, name: &str) -> Self {
+        self.primary_name = remy_core::identity::effective_name(name);
+        self
     }
 }
 
@@ -179,9 +189,20 @@ impl remy_tools::Tool for DelegateTool {
             .spawn(&parent, &task, &context, depth)
             .map_err(|e| anyhow::anyhow!("delegation refused: {e:#}"))?;
         self.sched.mark(&id, SubStatus::Running, "");
+        // Distinct subagent identity: the worker sees its own label + role
+        // and knows the primary's name; it must not claim to be primary.
+        let role = args
+            .get("role")
+            .and_then(|v| v.as_str())
+            .unwrap_or("helper");
+        let scoped = format!(
+            "{}\n\nScoped context:\n{}",
+            remy_core::identity::subagent_system_prompt(&self.primary_name, role, &id),
+            context
+        );
         let res = tokio::time::timeout(
             std::time::Duration::from_secs(timeout.max(1)),
-            self.worker.work(&task, &context),
+            self.worker.work(&task, &scoped),
         )
         .await;
         match res {
@@ -268,6 +289,40 @@ mod tests {
         assert_eq!(subs[0].status, SubStatus::Done);
         assert!(subs[0].result.contains("R:scan"));
         assert!(subs[0].context.len() <= 8000); // scoped, never full dump
+    }
+
+    #[tokio::test]
+    async fn delegate_gives_subagent_distinct_identity() {
+        struct Spy {
+            seen: std::sync::Mutex<Vec<String>>,
+        }
+        #[async_trait::async_trait]
+        impl Worker for Spy {
+            async fn work(&self, _t: &str, c: &str) -> anyhow::Result<String> {
+                self.seen.lock().unwrap().push(c.to_string());
+                Ok("ok".into())
+            }
+        }
+        let sched = Scheduler::new(4, 2);
+        let spy: std::sync::Arc<Spy> = std::sync::Arc::new(Spy {
+            seen: std::sync::Mutex::new(vec![]),
+        });
+        let tool = DelegateTool::new(sched, spy.clone(), 60).with_primary_name("Ada");
+        let (_tx, ctx) = tool_ctx();
+        tool.run(
+            serde_json::json!({"task": "scan", "role": "researcher", "context": "notes"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+        let seen = spy.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        // Own label + role present, primary named, impersonation forbidden.
+        assert!(seen[0].contains("subagent:researcher:"), "got: {}", seen[0]);
+        assert!(seen[0].contains("\"Ada\""), "got: {}", seen[0]);
+        assert!(seen[0].contains("must not claim to be"), "got: {}", seen[0]);
+        // Scoped caller context still delivered.
+        assert!(seen[0].contains("notes"), "got: {}", seen[0]);
     }
 
     #[tokio::test]

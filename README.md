@@ -9,7 +9,7 @@ approved-user list, MCP, browser automation, scheduled jobs.
 
 ```sh
 cargo build --release
-./target/release/remy setup     # wizard: provider, vault, compression model, Discord
+./target/release/remy setup     # wizard: agent name, provider, vault, compression model, Discord
 ./target/release/remy chat      # TUI
 ./target/release/remy gui       # GUI state (Iced renderer, see docs)
 ./target/release/remy doctor    # validate everything
@@ -35,6 +35,8 @@ DB: `~/.local/share/remy/remy.sqlite3`.
 - `crates/remy-mcp` — stdio + HTTP MCP clients
 - `crates/remy-browser` — Chromium CDP automation
 - `crates/remy-scheduler` — one-time/recurring jobs
-- `crates/remy-tui` / `remy-gui` — same-engine interfaces
-- `crates/remy-cli` — `remy` binary
+- `crates/remy-tui` / `remy-gui` — same-engine interfaces (GUI is a native Iced renderer)
+- `crates/remy-update` — Stable/Nightly GitHub update channels (see `docs/updates.md`)
+- `crates/remy-orchestration` — runs/tasks, planner DAG, coordinator (default OFF), routing (default OFF), budgets, analytics, hybrid memory, learning, plugins, checkpoints
+- `crates/remy-cli` — `remy` binary (`dashboard`, `route`, `orchestrate`, `learn`, `plugins`, `recover`)
 - `docs/` — architecture, configuration, security, memory, compression, development

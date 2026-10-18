@@ -417,6 +417,57 @@ mod tests {
         assert!(c.active_summary.is_none());
     }
 
+    /// Repeated compression is safe: originals intact, pending kept, and a
+    /// second pass over the same history still resolves consistently.
+    #[tokio::test]
+    async fn repeated_compression_stays_consistent() {
+        let mgr = remy_core::ConversationManager::new();
+        let store = remy_store::Store::open_memory().unwrap();
+        let id = mgr.create("t", "p", "m").await;
+        for i in 0..30 {
+            mgr.get(&id)
+                .await
+                .unwrap()
+                .lock()
+                .await
+                .push(remy_core::Message::user(format!(
+                    "older message {i} with `- [ ] job` and `cmd-{i}`"
+                )));
+        }
+        let cfg = CompressionConfig {
+            protected_recent: 1,
+            ..CompressionConfig::default()
+        };
+        let sum = FallbackSummarizer { max_items: 50 };
+        let first = auto_compress(&mgr, &store, &id, &cfg, &sum).await.unwrap();
+        assert!(matches!(first, AutoCompressOutcome::Compressed { .. }));
+        let n1 = mgr.get(&id).await.unwrap().lock().await.messages.len();
+        // Second pass: nothing deleted, summary present, no corruption.
+        let second = auto_compress(&mgr, &store, &id, &cfg, &sum).await.unwrap();
+        let c = mgr.get(&id).await.unwrap().lock().await.clone();
+        assert_eq!(c.messages.len(), n1);
+        assert!(c.active_summary.is_some());
+        let _ = second;
+    }
+
+    /// Oversized tool results count toward the trigger (no silent drop by
+    /// arbitrary truncation): a 300 KiB tool dump trips the threshold.
+    #[test]
+    fn oversized_tool_output_counts() {
+        let big = "x".repeat(300 * 1024);
+        let p = PromptParts {
+            system: String::new(),
+            global_context: String::new(),
+            history: vec![("tool".into(), big)],
+            tool_schemas_chars: 0,
+            tool_results_chars: 0,
+            memory_chars: 0,
+            skill_chars: 0,
+        };
+        assert!(p.should_compress(&CompressionConfig::default()));
+        assert!(p.total_estimate() > 40_000);
+    }
+
     #[tokio::test]
     async fn skips_when_nothing_compressible() {
         let mgr = remy_core::ConversationManager::new();

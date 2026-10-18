@@ -9,4 +9,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
+async-trait = { workspace = true }
 remy-core = { workspace = true }
+iced = { version = "0.14", optional = true, features = ["tokio"] }
+
+[features]
+default = []
+display = ["dep:iced"]

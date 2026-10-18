@@ -1,0 +1,21 @@
+[package]
+name = "remy-orchestration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+regex = "1"
+async-trait = { workspace = true }
+semver = { workspace = true }
+remy-core = { workspace = true }
+remy-store = { workspace = true }
+remy-providers = { workspace = true }
+remy-security = { workspace = true }
+remy-tools = { workspace = true }

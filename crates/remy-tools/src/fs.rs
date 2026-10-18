@@ -11,22 +11,42 @@ fn resolve(workdir: &std::path::Path, p: &str) -> Result<PathBuf> {
         .canonicalize()
         .unwrap_or_else(|_| workdir.to_path_buf());
     let canon = if p.exists() {
+        // Canonicalizing the full path resolves symlinked components.
         p.canonicalize().unwrap_or(p)
     } else {
-        // join + normalize for not-yet-existing paths
-        let mut out = canon_wd.clone();
-        for comp in p.components() {
+        // Canonicalize the nearest existing ancestor so a symlinked parent
+        // directory (workdir/link -> /etc) cannot smuggle writes outside.
+        let mut ancestor = p.as_path();
+        let mut tail: Vec<std::ffi::OsString> = Vec::new();
+        while !ancestor.exists() {
+            match ancestor.file_name() {
+                Some(name) => tail.push(name.to_os_string()),
+                None => break,
+            }
+            match ancestor.parent() {
+                Some(par) => ancestor = par,
+                None => break,
+            }
+        }
+        let mut out = ancestor
+            .canonicalize()
+            .unwrap_or_else(|_| ancestor.to_path_buf());
+        for comp in tail.iter().rev() {
+            out.push(comp);
+        }
+        // Normalize any `..` the caller embedded in the tail.
+        let mut norm = PathBuf::new();
+        for comp in out.components() {
             use std::path::Component::*;
             match comp {
                 CurDir => {}
                 ParentDir => {
-                    out.pop();
+                    norm.pop();
                 }
-                Normal(c) => out.push(c),
-                RootDir | Prefix(_) => out.push(comp),
+                c => norm.push(c),
             }
         }
-        out
+        norm
     };
     if !canon.starts_with(&canon_wd) {
         anyhow::bail!("path escapes workdir");
@@ -481,5 +501,91 @@ impl Tool for GitDiff {
             .output()
             .await?;
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ToolCtx;
+
+    fn ctx_for(wd: &std::path::Path) -> (tokio::sync::watch::Sender<bool>, ToolCtx) {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        (
+            tx,
+            ToolCtx {
+                workdir: wd.to_path_buf(),
+                cancel: rx,
+            },
+        )
+    }
+
+    fn tmp_base(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "remy-fs-{tag}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    /// Symlinked parent dirs must not smuggle paths outside the workdir:
+    /// `workdir/link -> /outside`, then `link/evil` resolves OUTSIDE and is
+    /// rejected — both for existing and not-yet-existing targets.
+    #[test]
+    fn symlink_parent_cannot_escape_workdir() {
+        let base = tmp_base("sym");
+        let wd = base.join("work");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&wd).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, wd.join("link")).unwrap();
+        #[cfg(unix)]
+        {
+            // Not-yet-existing file through the symlinked dir.
+            assert!(resolve(&wd, "link/evil.txt").is_err());
+            // Existing file through the symlinked dir.
+            std::fs::write(outside.join("real.txt"), "x").unwrap();
+            assert!(resolve(&wd, "link/real.txt").is_err());
+            // Plain traversal still rejected.
+            assert!(resolve(&wd, "../outside/x").is_err());
+            // Legit paths still resolve.
+            assert!(resolve(&wd, "sub/dir/f.txt").is_ok());
+            assert!(resolve(&wd, "ok.txt").is_ok());
+        }
+    }
+
+    /// End-to-end: create_file through a symlinked dir must fail and must not
+    /// write outside the workdir.
+    #[tokio::test]
+    async fn create_through_symlink_writes_nothing_outside() {
+        let base = tmp_base("sym2");
+        let wd = base.join("work");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&wd).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, wd.join("link")).unwrap();
+        #[cfg(unix)]
+        {
+            let tools = FsTools::all(&wd);
+            let create = tools
+                .iter()
+                .find(|t| t.def().name == "create_file")
+                .unwrap();
+            let (_tx, c) = ctx_for(&wd);
+            let err = create
+                .run(
+                    serde_json::json!({"path": "link/evil.txt", "content": "pwn"}),
+                    &c,
+                )
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("escapes workdir"), "got: {err:#}");
+            assert!(!outside.join("evil.txt").exists());
+            assert!(!outside.join("link").exists());
+        }
     }
 }

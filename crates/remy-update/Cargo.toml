@@ -1,0 +1,14 @@
+[package]
+name = "remy-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+semver = { workspace = true }
+sha2 = { workspace = true }

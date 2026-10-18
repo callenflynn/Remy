@@ -14,7 +14,16 @@ remy setup
 - vault: `~/Documents/Remy Vault/`
 
 ## GUI display build
-`remy-gui` ships the full state machine headless-tested. To enable the Iced
-renderer, add `iced = "0.13"` to `crates/remy-gui/Cargo.toml` and implement
-`run_display(GuiState)` on top of `update()` (message flow already models
-every widget action). See `docs/architecture.md`.
+`remy gui` runs the native Iced renderer (`remy-gui`, `display` feature,
+iced 0.14 — already wired in `crates/remy-cli/Cargo.toml`). It drives the
+same engine, store, approval queue, and providers as `remy chat`: sidebar
+chats, transcript, approval popups with exact tool + arguments, settings
+page (model, compression, update channel + check). Headless state-machine
+tests live in `crates/remy-gui/src/display.rs`. A graphical session is
+required at runtime; in headless environments use `remy chat`.
+
+## Browser automation (optional)
+Set `[browser] cdp_url` to a Chromium WebSocket debugger URL (launch
+Chromium with `--remote-debugging-port=9222` first). Only then are the
+gated `browser_*` tools registered; with no endpoint the agent has no
+browser tools at all. Every browser action needs approval.

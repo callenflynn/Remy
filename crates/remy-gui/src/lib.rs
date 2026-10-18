@@ -125,6 +125,127 @@ pub async fn run_headless(_st: GuiState) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "display")]
+pub mod display;
+
+/// One conversation row for the sidebar.
+#[derive(Debug, Clone)]
+pub struct ConvView {
+    pub id: String,
+    pub title: String,
+    pub provider: String,
+    pub model: String,
+}
+
+/// One transcript line.
+#[derive(Debug, Clone)]
+pub struct MsgView {
+    pub role: String, // "user" | "assistant" | "tool"
+    pub text: String,
+}
+
+/// One pending approval for the popup.
+#[derive(Debug, Clone)]
+pub struct ApprovalView {
+    pub id: String,
+    pub tool: String,
+    pub args: String,
+    pub target: String,
+}
+
+/// Diagnostics + settings state for the settings page.
+#[derive(Debug, Clone)]
+pub struct StatusView {
+    pub provider: String,
+    pub model: String,
+    pub compression: bool,
+    pub threshold_tokens: u32,
+    pub update: String,
+    /// Update channel (`stable`|`nightly`), latest known tag/SHA, and
+    /// whether the last check found an update.
+    pub update_channel: String,
+    pub update_latest: String,
+    pub update_available: bool,
+}
+
+/// Analytics landing page data, driven by persisted usage events.
+/// Empty histories yield zeroed metrics (meaningful empty state, never
+/// fabricated numbers).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DashboardView {
+    pub tokens: i64,
+    pub cost_cents: i64,
+    pub cost_estimated: bool,
+    pub requests: usize,
+    pub avg_latency_ms: i64,
+    pub by_model: Vec<(String, i64)>,
+    pub heatmap: Vec<(String, i64)>,
+    pub series: Vec<(String, i64, i64)>,
+}
+
+/// Settings for orchestration/routing/budgets/learning/plugins/recovery.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrchSettings {
+    pub orchestration_enabled: bool,
+    pub auto_routing: bool,
+    pub max_parallel: usize,
+    pub run_budget_cents: i64,
+    pub conversation_budget_cents: i64,
+    pub learning_enabled: bool,
+}
+
+/// The engine surface the native GUI drives. Implemented by the CLI
+/// backend over the SAME engine, store, queue, and providers as the TUI —
+/// the GUI holds no agent state of its own.
+#[async_trait::async_trait]
+pub trait GuiEngine: Send + Sync {
+    async fn convs(&self) -> Result<Vec<ConvView>>;
+    async fn history(&self, id: &str) -> Result<Vec<MsgView>>;
+    /// Send a message (new user text) or continue the turn (None) after an
+    /// approval decision. Returns the turn result text.
+    async fn send(&self, conv: Option<String>, text: Option<String>) -> Result<String>;
+    async fn approvals(&self) -> Result<Vec<ApprovalView>>;
+    async fn approve(&self, id: &str) -> Result<()>;
+    async fn deny(&self, id: &str) -> Result<()>;
+    async fn new_conv(&self) -> Result<String>;
+    async fn delete_conv(&self, id: &str) -> Result<()>;
+    async fn rename_conv(&self, id: &str, title: &str) -> Result<()>;
+    async fn status(&self) -> Result<StatusView>;
+    async fn set_compression(&self, on: bool) -> Result<()>;
+    async fn set_model(&self, provider: &str, model: &str) -> Result<()>;
+    /// Current update channel (`stable`|`nightly`).
+    async fn update_channel(&self) -> Result<String>;
+    /// Switch channel. Never touches the installed binary. Returns the
+    /// transition report; on a would-downgrade switch it FAILS with a
+    /// message starting `DOWNGRADE_CONFIRM:` unless `confirm` is true —
+    /// the GUI surfaces a second confirm button for that case.
+    async fn set_update_channel(&self, channel: &str, confirm: bool) -> Result<String>;
+    /// Check the current channel now; returns the summary and refreshes
+    /// the persisted status the settings page shows.
+    async fn update_check(&self) -> Result<String>;
+    /// Analytics dashboard: real persisted usage. `metric` is
+    /// requests|tokens|cost. Empty history -> zeroed view.
+    async fn dashboard(
+        &self,
+        metric: &str,
+        from: Option<String>,
+        to: Option<String>,
+    ) -> Result<DashboardView>;
+    /// Current orchestration/routing/budget/learning settings.
+    async fn orch_settings(&self) -> Result<OrchSettings>;
+    /// Toggle multi-agent orchestration (default OFF). False restores
+    /// single-agent path; running coordinated tasks can be cancelled.
+    async fn set_orchestration(&self, on: bool) -> Result<()>;
+    /// Toggle automatic model routing (default OFF). OFF always uses the
+    /// default model; no heuristic substitution.
+    async fn set_routing(&self, on: bool) -> Result<()>;
+    /// The primary agent's own name (empty = never onboarded).
+    async fn agent_name(&self) -> Result<String>;
+    /// Validate + persist a new primary name. Applies to future
+    /// conversations; history is untouched.
+    async fn set_agent_name(&self, name: &str) -> Result<()>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
