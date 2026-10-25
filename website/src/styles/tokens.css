@@ -1,0 +1,32 @@
+/* Remy design tokens — single source of truth for the marketing site.
+   The only brand accent is #FF3B00. */
+
+:root {
+  --color-bg: #0b0b0d;
+  --color-bg-elevated: #121316;
+  --color-bg-panel: #191a1e;
+  --color-bg-code: #0e0f11;
+
+  --color-text: #f3f2ef;
+  --color-text-secondary: #b4b3b0;
+  --color-text-muted: #888783;
+
+  --color-accent: #ff3b00;
+  --color-accent-hover: #e63500;
+  --color-accent-soft: rgba(255, 59, 0, 0.12);
+
+  --color-border: #343437;
+  --color-border-strong: #555459;
+
+  --color-success: #75b798;
+  --color-warning: #e6b65c;
+  --color-error: #ff6b5e;
+
+  --font-display: "Archivo Black", "Arial Black", system-ui, sans-serif;
+  --font-body: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --measure: 68ch;
+  --gutter: clamp(1.25rem, 4vw, 3.5rem);
+  --section-gap: clamp(4rem, 9vw, 8rem);
+}

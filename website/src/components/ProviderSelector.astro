@@ -1,0 +1,112 @@
+---
+import InstallCommand from "./InstallCommand.astro";
+
+// Commands verified against install.sh, install.ps1, and docs/install.md.
+const COMMANDS: Record<string, Record<string, { cmd: string; lang: string; note: string }>> = {
+  linux: {
+    stable: {
+      cmd: "curl -fsSL https://raw.githubusercontent.com/callenflynn/Remy/main/install.sh | sh",
+      lang: "bash",
+      note: "Installs the newest published stable release into ~/remy. No root, no toolchain.",
+    },
+    nightly: {
+      cmd: "curl -fsSL https://raw.githubusercontent.com/callenflynn/Remy/main/install.sh | sh -s -- --channel nightly",
+      lang: "bash",
+      note: "Builds the latest default-branch commit from source. Needs git + stable Rust; takes a few minutes.",
+    },
+  },
+  macos: {
+    stable: {
+      cmd: "curl -fsSL https://raw.githubusercontent.com/callenflynn/Remy/main/install.sh | sh",
+      lang: "bash",
+      note: "Apple Silicon and Intel. Installs the newest published stable release into ~/remy.",
+    },
+    nightly: {
+      cmd: "curl -fsSL https://raw.githubusercontent.com/callenflynn/Remy/main/install.sh | sh -s -- --channel nightly",
+      lang: "bash",
+      note: "Builds the latest default-branch commit from source. Needs git + stable Rust.",
+    },
+  },
+  windows: {
+    stable: {
+      cmd: "Set-ExecutionPolicy Bypass -Scope Process -Force\nirm https://raw.githubusercontent.com/callenflynn/Remy/main/install.ps1 | iex",
+      lang: "powershell",
+      note: "PowerShell 5.1+. Installs into %USERPROFILE%\\remy. No admin rights.",
+    },
+    nightly: {
+      cmd: "$env:REMY_CHANNEL='nightly'\nSet-ExecutionPolicy Bypass -Scope Process -Force\nirm https://raw.githubusercontent.com/callenflynn/Remy/main/install.ps1 | iex",
+      lang: "powershell",
+      note: "Piping into iex cannot take arguments, so the channel travels in $env:REMY_CHANNEL.",
+    },
+  },
+};
+
+const first = COMMANDS.linux.stable;
+---
+
+<div class="picker" id="install-picker">
+  <fieldset>
+    <legend>Operating system</legend>
+    <div class="opts" role="group" aria-label="Operating system">
+      <button type="button" class="opt" data-os="linux" aria-pressed="true"><span class="mark" aria-hidden="true">(o)</span>Linux</button>
+      <button type="button" class="opt" data-os="macos" aria-pressed="false"><span class="mark" aria-hidden="true">( )</span>macOS</button>
+      <button type="button" class="opt" data-os="windows" aria-pressed="false"><span class="mark" aria-hidden="true">( )</span>Windows</button>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Channel</legend>
+    <div class="opts" role="group" aria-label="Release channel">
+      <button type="button" class="opt" data-channel="stable" aria-pressed="true"><span class="mark" aria-hidden="true">(o)</span>Stable</button>
+      <button type="button" class="opt" data-channel="nightly" aria-pressed="false"><span class="mark" aria-hidden="true">( )</span>Nightly</button>
+    </div>
+  </fieldset>
+  <div id="install-cmd">
+    <InstallCommand id="picker-cmd" command={first.cmd} language={first.lang} note={first.note} />
+  </div>
+  <p style="font-size: 0.9rem;">
+    <a href={`${import.meta.env.BASE_URL}/installation/`}>What the command does, and the detailed guide →</a>
+  </p>
+</div>
+
+<script define:vars={{ COMMANDS }}>
+  const picker = document.getElementById("install-picker");
+  const cmdEl = document.getElementById("picker-cmd");
+  const noteEl = picker?.querySelector(".copy-note");
+  const codeEl = cmdEl;
+  let os = "linux";
+  let channel = "stable";
+
+  function render() {
+    const entry = COMMANDS[os][channel];
+    if (codeEl) {
+      codeEl.textContent = entry.cmd;
+      codeEl.className = `language-${entry.lang}`;
+    }
+    if (noteEl) noteEl.textContent = entry.note;
+    picker?.querySelectorAll("[data-os]").forEach((b) => {
+      const on = b.getAttribute("data-os") === os;
+      b.setAttribute("aria-pressed", String(on));
+      const m = b.querySelector(".mark");
+      if (m) m.textContent = on ? "(o)" : "( )";
+    });
+    picker?.querySelectorAll("[data-channel]").forEach((b) => {
+      const on = b.getAttribute("data-channel") === channel;
+      b.setAttribute("aria-pressed", String(on));
+      const m = b.querySelector(".mark");
+      if (m) m.textContent = on ? "(o)" : "( )";
+    });
+  }
+
+  picker?.querySelectorAll("[data-os]").forEach((b) =>
+    b.addEventListener("click", () => {
+      os = b.getAttribute("data-os") ?? "linux";
+      render();
+    })
+  );
+  picker?.querySelectorAll("[data-channel]").forEach((b) =>
+    b.addEventListener("click", () => {
+      channel = b.getAttribute("data-channel") ?? "stable";
+      render();
+    })
+  );
+</script>

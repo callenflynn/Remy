@@ -1,0 +1,367 @@
+/* Shared component styles: header, footer, buttons, terminal, selector. */
+
+.site-header {
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg);
+  position: sticky;
+  top: 0;
+  z-index: 50;
+}
+
+.site-header .bar {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding-block: 0.9rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--color-text);
+  text-decoration: none;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  letter-spacing: 0.01em;
+}
+
+.brand svg {
+  display: block;
+}
+
+.brand-logo {
+  display: block;
+  height: 30px;
+  width: auto;
+}
+
+.site-footer .brand-logo {
+  height: 35px;
+  margin-bottom: 1rem;
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+.site-nav a {
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  padding: 0.5rem 0.8rem;
+  font-size: 0.95rem;
+}
+
+.site-nav a:hover {
+  color: var(--color-text);
+}
+
+.site-nav a[aria-current="page"] {
+  color: var(--color-accent);
+}
+
+.menu-button {
+  display: none;
+  margin-left: auto;
+  background: none;
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 0.55rem 0.9rem;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.btn {
+  display: inline-block;
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 1rem;
+  text-decoration: none;
+  padding: 0.85rem 1.6rem;
+  border: 1px solid transparent;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.btn-primary {
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.btn-primary:hover {
+  background: var(--color-accent-hover);
+  color: #fff;
+}
+
+.btn-ghost {
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+  background: none;
+}
+
+.btn-ghost:hover {
+  border-color: var(--color-text);
+  color: var(--color-text);
+}
+
+.btn-nav {
+  padding: 0.55rem 1.1rem;
+  font-size: 0.9rem;
+  margin-left: 0.5rem;
+}
+
+/* Terminal panel: framed product surface, square corners. */
+.terminal {
+  background: var(--color-bg-code);
+  border: 1px solid var(--color-border-strong);
+  max-width: 100%;
+}
+
+.terminal .term-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+}
+
+.terminal .term-bar .lights {
+  display: inline-flex;
+  gap: 0.4rem;
+  margin-right: 0.5rem;
+}
+
+.terminal .term-bar .lights span {
+  width: 0.65rem;
+  height: 0.65rem;
+  background: var(--color-border-strong);
+  display: inline-block;
+}
+
+.terminal .term-bar .lights span:first-child {
+  background: var(--color-accent);
+}
+
+.terminal pre {
+  border: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.prompt {
+  color: var(--color-accent);
+}
+
+.term-output {
+  color: var(--color-text-secondary);
+}
+
+/* Install command block with copy button. */
+.install-box {
+  background: var(--color-bg-code);
+  border: 1px solid var(--color-border-strong);
+}
+
+.install-box .cmd-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+}
+
+.install-box pre {
+  border: 0;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.copy-btn {
+  background: var(--color-bg-panel);
+  border: 0;
+  border-left: 1px solid var(--color-border);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  padding: 0 1.25rem;
+  cursor: pointer;
+  min-height: 44px;
+  min-width: 88px;
+}
+
+.copy-btn:hover {
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.copy-note {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+  padding: 0.5rem 1.5rem;
+  margin: 0;
+  border-top: 1px solid var(--color-border);
+  max-width: none;
+}
+
+/* Platform/channel picker: radio-style, unmistakable selection. */
+.picker fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.picker legend {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  padding: 0;
+  margin-bottom: 0.6rem;
+}
+
+.picker .opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.picker .opt {
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text-secondary);
+  background: none;
+  font: inherit;
+  font-size: 0.95rem;
+  padding: 0.6rem 1.1rem;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.picker .opt .mark {
+  font-family: var(--font-mono);
+  margin-right: 0.5rem;
+  color: var(--color-text-muted);
+}
+
+.picker .opt[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-text);
+  background: var(--color-accent-soft);
+}
+
+.picker .opt[aria-pressed="true"] .mark {
+  color: var(--color-accent);
+}
+
+.site-footer {
+  border-top: 1px solid var(--color-border);
+  padding-block: 3rem;
+}
+
+.site-footer .cols {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr;
+  gap: 2rem;
+}
+
+.site-footer h2 {
+  font-size: 1rem;
+  font-family: var(--font-body);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.site-footer ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.site-footer li {
+  margin-bottom: 0.5rem;
+}
+
+.site-footer a {
+  color: var(--color-text-secondary);
+  text-decoration: none;
+}
+
+.site-footer a:hover {
+  color: var(--color-accent);
+}
+
+.site-footer .fine {
+  margin-top: 2.5rem;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+  max-width: none;
+}
+
+@media (max-width: 820px) {
+  .site-nav {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    align-items: stretch;
+    background: var(--color-bg-elevated);
+    border-bottom: 1px solid var(--color-border);
+    padding: 0.5rem var(--gutter) 1rem;
+    margin: 0;
+  }
+
+  .site-header {
+    position: sticky;
+  }
+
+  .site-header .bar {
+    position: relative;
+    flex-wrap: wrap;
+  }
+
+  .site-nav[data-open="true"] {
+    display: flex;
+  }
+
+  .site-nav a {
+    padding: 0.8rem 0.2rem;
+    font-size: 1.05rem;
+  }
+
+  .menu-button {
+    display: inline-block;
+  }
+
+  .site-footer .cols {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .site-footer .cols {
+    grid-template-columns: 1fr;
+  }
+
+  .install-box .cmd-row {
+    flex-direction: column;
+  }
+
+  .copy-btn {
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+    padding: 0.7rem;
+  }
+}

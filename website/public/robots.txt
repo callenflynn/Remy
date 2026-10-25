@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://callenflynn.github.io/Remy/sitemap-index.xml

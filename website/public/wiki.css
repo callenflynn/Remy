@@ -1,0 +1,335 @@
+/* Remy documentation theme. Overrides nsDocs' inline defaults; every rule
+   is scoped under body.remy-wiki (class + element specificity beats the
+   generator's html[data-theme] rules where they collide). Same tokens as
+   the marketing site: bg #0B0B0D, text #F3F2EF, accent #FF3B00. */
+
+body.remy-wiki {
+  background: #0b0b0d;
+  color: #f3f2ef;
+  font-family: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  margin: 0;
+}
+
+/* Header: brand + back-links, square industrial bar. */
+body.remy-wiki header.topbar {
+  background: #0b0b0d;
+  border-bottom: 1px solid #343437;
+  backdrop-filter: none;
+  padding: 0.9rem 2rem;
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  position: sticky;
+  top: 0;
+  z-index: 50;
+}
+
+body.remy-wiki header.topbar a.brand {
+  font-family: "Archivo Black", "Arial Black", system-ui, sans-serif;
+  font-size: 1.3rem;
+  font-weight: 400;
+  color: #f3f2ef;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+body.remy-wiki header.topbar img.remy-brand-mark {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+body.remy-wiki header.topbar a.brand span {
+  color: #ff3b00;
+}
+
+body.remy-wiki .remy-sitelinks {
+  display: flex;
+  gap: 1.25rem;
+  margin-left: auto;
+}
+
+body.remy-wiki .remy-sitelinks a {
+  color: #b4b3b0;
+  text-decoration: none;
+  font-size: 0.95rem;
+}
+
+body.remy-wiki .remy-sitelinks a:hover {
+  color: #ff3b00;
+}
+
+/* Layout + sidebar. */
+body.remy-wiki div.layout {
+  max-width: 88rem;
+  margin: 0 auto;
+  padding: 2rem clamp(1.25rem, 4vw, 3rem) 4rem;
+  display: flex;
+  gap: 3rem;
+}
+
+body.remy-wiki nav.nsdocs-nav {
+  min-width: 15rem;
+  font-size: 0.95rem;
+}
+
+body.remy-wiki nav.nsdocs-nav div.nav-section {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #888783;
+  opacity: 1;
+  margin: 1.5rem 0 0.5rem;
+}
+
+body.remy-wiki nav.nsdocs-nav div.nav-section:first-child {
+  margin-top: 0;
+}
+
+body.remy-wiki nav.nsdocs-nav a {
+  display: block;
+  padding: 0.45rem 0.75rem;
+  border-radius: 0;
+  border-left: 2px solid transparent;
+  color: #b4b3b0;
+  text-decoration: none;
+}
+
+body.remy-wiki nav.nsdocs-nav a:hover {
+  color: #f3f2ef;
+  background: #191a1e;
+}
+
+body.remy-wiki nav.nsdocs-nav a.active {
+  background: rgba(255, 59, 0, 0.12);
+  border-left-color: #ff3b00;
+  color: #f3f2ef;
+  font-weight: 700;
+}
+
+html[data-theme="dark"] body.remy-wiki nav.nsdocs-nav a,
+html[data-theme="light"] body.remy-wiki nav.nsdocs-nav a {
+  color: #b4b3b0;
+}
+
+html[data-theme="dark"] body.remy-wiki nav.nsdocs-nav a.active,
+html[data-theme="light"] body.remy-wiki nav.nsdocs-nav a.active {
+  color: #f3f2ef;
+}
+
+/* Article. */
+body.remy-wiki main {
+  flex: 1;
+  min-width: 0;
+  max-width: 68ch;
+}
+
+body.remy-wiki main h1,
+body.remy-wiki main h2,
+body.remy-wiki main h3 {
+  color: #f3f2ef;
+  line-height: 1.05;
+  text-wrap: balance;
+}
+
+body.remy-wiki main h1 {
+  font-family: "Archivo Black", "Arial Black", system-ui, sans-serif;
+  font-weight: 400;
+  font-size: clamp(2.2rem, 4.5vw, 3.5rem);
+  letter-spacing: -0.02em;
+  margin: 0 0 1.5rem;
+}
+
+body.remy-wiki main h2 {
+  font-family: "Archivo Black", "Arial Black", system-ui, sans-serif;
+  font-weight: 400;
+  font-size: clamp(1.5rem, 2.8vw, 2.1rem);
+  margin: 2.75rem 0 1rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid #343437;
+}
+
+body.remy-wiki main h3 {
+  font-family: "Space Grotesk", system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.2rem;
+  margin: 2rem 0 0.75rem;
+}
+
+body.remy-wiki main p,
+body.remy-wiki main li {
+  color: #b4b3b0;
+}
+
+body.remy-wiki main p strong,
+body.remy-wiki main li strong {
+  color: #f3f2ef;
+}
+
+body.remy-wiki main a {
+  color: #ff3b00;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+body.remy-wiki main a:hover {
+  color: #e63500;
+}
+
+body.remy-wiki main ul,
+body.remy-wiki main ol {
+  padding-left: 1.4rem;
+}
+
+body.remy-wiki main li {
+  margin-bottom: 0.4rem;
+}
+
+body.remy-wiki main blockquote,
+body.remy-wiki main div.admonition {
+  border: 1px solid #555459;
+  border-left: 3px solid #ff3b00;
+  background: #121316;
+  padding: 0.9rem 1.25rem;
+  margin: 1.5rem 0;
+}
+
+body.remy-wiki main blockquote p,
+body.remy-wiki main div.admonition p {
+  margin: 0.4rem 0;
+  font-size: 0.95rem;
+}
+
+body.remy-wiki main table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.5rem 0;
+  font-size: 0.92rem;
+  display: block;
+  overflow-x: auto;
+}
+
+body.remy-wiki main th,
+body.remy-wiki main td {
+  text-align: left;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid #343437;
+  vertical-align: top;
+}
+
+body.remy-wiki main th {
+  background: #191a1e;
+  color: #f3f2ef;
+  font-weight: 700;
+}
+
+body.remy-wiki main td {
+  color: #b4b3b0;
+}
+
+/* Code: dark surfaces, square corners, working copy buttons. */
+body.remy-wiki main code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.88em;
+  background: #191a1e;
+  padding: 0.1em 0.35em;
+  color: #f3f2ef;
+}
+
+body.remy-wiki main div.code-block pre,
+body.remy-wiki main pre {
+  position: relative;
+  background: #0e0f11;
+  border: 1px solid #555459;
+  border-radius: 0;
+  padding: 1.25rem 1.5rem;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+
+body.remy-wiki main div.code-block pre code,
+body.remy-wiki main pre code {
+  background: none;
+  padding: 0;
+}
+
+body.remy-wiki main button.copy-btn {
+  background: #191a1e;
+  border: 1px solid #555459;
+  border-radius: 0;
+  color: #f3f2ef;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.78rem;
+  padding: 0.45rem 0.8rem;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+body.remy-wiki main button.copy-btn:hover {
+  background: #ff3b00;
+  border-color: #ff3b00;
+  color: #fff;
+}
+
+/* Footer. */
+body.remy-wiki footer {
+  border-top: 1px solid #343437;
+  padding: 1.5rem 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  color: #888783;
+  font-size: 0.85rem;
+}
+
+body.remy-wiki footer a {
+  color: #b4b3b0;
+}
+
+body.remy-wiki footer a:hover {
+  color: #ff3b00;
+}
+
+body.remy-wiki footer a.edit-link {
+  margin-left: auto;
+}
+
+/* Focus + mobile. */
+body.remy-wiki :focus-visible {
+  outline: 2px solid #ff3b00;
+  outline-offset: 3px;
+}
+
+@media (max-width: 820px) {
+  body.remy-wiki div.layout {
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+
+  body.remy-wiki nav.nsdocs-nav {
+    min-width: 0;
+    border: 1px solid #343437;
+    background: #121316;
+    padding: 1rem 1.25rem;
+    max-height: 16rem;
+    overflow-y: auto;
+  }
+
+  body.remy-wiki main {
+    max-width: 100%;
+  }
+
+  body.remy-wiki header.topbar {
+    padding: 0.9rem 1.25rem;
+    gap: 1rem;
+  }
+
+  body.remy-wiki .remy-sitelinks {
+    gap: 0.9rem;
+  }
+}

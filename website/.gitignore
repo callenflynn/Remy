@@ -1,0 +1,7 @@
+node_modules/
+.venv-docs/
+dist/
+.astro/
+docs/wiki/
+public/docs/
+docs/wiki-src/.nsdocs-cache/

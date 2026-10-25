@@ -1,0 +1,167 @@
+---
+import SiteLayout from "../layouts/SiteLayout.astro";
+import ProviderSelector from "../components/ProviderSelector.astro";
+import InstallCommand from "../components/InstallCommand.astro";
+
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+---
+
+<SiteLayout
+  title="Installation"
+  description="Install Remy on Linux, macOS, or Windows. One user-level command, verified checksums, stable and nightly channels, safe uninstall."
+  page="installation"
+>
+  <style>
+    .page-head {
+      padding-block: clamp(3rem, 7vw, 5.5rem) clamp(2rem, 4vw, 3rem);
+    }
+    .page-head h1 {
+      max-width: 12ch;
+    }
+    .page-head p {
+      font-size: 1.2rem;
+      color: var(--color-text);
+      max-width: 52ch;
+    }
+    .guide h2 {
+      margin-top: 0;
+    }
+    .guide .row {
+      display: grid;
+      grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+      gap: clamp(1.5rem, 4vw, 3.5rem);
+      padding-block: clamp(2rem, 4vw, 3rem);
+      border-top: 1px solid var(--color-border);
+      align-items: start;
+    }
+    .guide p,
+    .guide li {
+      font-size: 0.98rem;
+    }
+    .guide ul {
+      padding-left: 1.1rem;
+      color: var(--color-text-secondary);
+    }
+    .guide li {
+      margin-bottom: 0.4rem;
+    }
+    .callout {
+      border: 1px solid var(--color-border-strong);
+      border-left: 3px solid var(--color-accent);
+      background: var(--color-bg-elevated);
+      padding: 1rem 1.25rem;
+      margin-top: 1rem;
+    }
+    .callout p {
+      margin: 0;
+      font-size: 0.92rem;
+    }
+    .callout.warn {
+      border-left-color: var(--color-warning);
+    }
+    @media (max-width: 900px) {
+      .guide .row {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+
+  <div class="wrap page-head">
+    <p class="eyebrow">Installation</p>
+    <h1>One command. Your home directory.</h1>
+    <p>Pick your platform and channel — the exact command appears below.</p>
+  </div>
+
+  <div class="wrap guide">
+    <ProviderSelector />
+
+    <div class="row">
+      <div>
+        <h2>What gets installed</h2>
+        <p>Everything lives in <code>~/remy</code> (<code>%USERPROFILE%\remy</code> on Windows), resolved from your actual home directory.</p>
+      </div>
+      <div>
+        <div class="terminal">
+          <div class="term-bar"><span class="lights"><span></span><span></span><span></span></span>~/remy</div>
+          <pre><code>remy/
+├── bin/             <span class="term-output">remy executable (the only thing updates replace)</span>
+├── config/          <span class="term-output">config.toml — your settings (persistent)</span>
+├── data/            <span class="term-output">remy.sqlite3, update status (persistent)</span>
+├── memory/          <span class="term-output">managed memory/index data (persistent)</span>
+├── plugins/         <span class="term-output">installed plugins (persistent)</span>
+├── cache/           <span class="term-output">rebuildable cache (safe to delete)</span>
+├── logs/            <span class="term-output">application logs, secrets redacted</span>
+├── updates/         <span class="term-output">staged update downloads</span>
+├── backups/         <span class="term-output">previous binaries for rollback</span>
+└── manifest.json    <span class="term-output">version / channel / platform / commit</span></code></pre>
+        </div>
+        <div class="callout">
+          <p>Your Obsidian vault stays where it is (default <code>~/Documents/Remy Vault</code>) — the installer never moves it. Rerunning the installer repairs missing directories, keeps your data, and never duplicates PATH entries.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <h2>Stable vs nightly</h2>
+        <p>Two channels with different rules for picking a build. The installer never quietly swaps one for the other.</p>
+      </div>
+      <div>
+        <ul>
+          <li><b>Stable (default):</b> the highest-semver published, non-prerelease, non-draft GitHub release. No valid release or no asset for your platform → the installer refuses with an explanation.</li>
+          <li><b>Nightly:</b> the HEAD commit of the default branch, cloned and built from source at that exact commit (SHA verified before building, recorded in <code>manifest.json</code>). Needs <code>git</code> and a stable Rust toolchain; takes a few minutes.</li>
+          <li><b>Supported targets:</b> Linux x86_64/ARM64, macOS Apple Silicon/Intel, Windows x86_64. Windows ARM64 has no published assets — the installer refuses instead of fetching the wrong binary.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <h2>Safety during install</h2>
+        <p>Every download is verified before anything is replaced.</p>
+      </div>
+      <div>
+        <ul>
+          <li>HTTPS to GitHub only; TLS validation never disabled.</li>
+          <li>SHA-256 checksum verified against the published checksum file.</li>
+          <li>Staged binary health-checked (<code>--version</code>) before replacing anything.</li>
+          <li>Previous binary kept — automatically restored if the new one fails its check.</li>
+          <li>Any failure aborts with the previous install untouched.</li>
+        </ul>
+        <div class="callout warn">
+          <p>Checksum proves the download is complete and untampered in transit — not who built it. Signature verification is future work; review release notes before installing.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <h2>After installing</h2>
+        <p>Wire up PATH, then run setup.</p>
+      </div>
+      <div>
+        <InstallCommand
+          id="after-cmd"
+          command={`export PATH="$HOME/remy/bin:$PATH"\nremy setup`}
+          note="The installer prints the right line for your shell (bash, zsh, fish). Restart your terminal or run it directly."
+        />
+        <p style="margin-top: 1rem;"><code>remy setup</code> walks welcome → API type → provider → model → key → review → save. Then <code>remy chat</code>. Full walkthrough in <a href={`${base}docs/getting-started.html`}>Getting started</a>.</p>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <h2>Updates &amp; uninstall</h2>
+        <p>The commands you’ll use day to day.</p>
+      </div>
+      <div>
+        <InstallCommand
+          id="update-cmd"
+          command="remy update check\nremy update install\nremy update rollback"
+          note="Check, install the verified update, or restore the newest retained binary. Config, chats, memory, plugins untouched."
+        />
+        <p style="margin-top: 1rem;">Uninstall keeps your data by default (<code>--remove-data</code> removes everything; Windows: <code>-Uninstall [-RemoveData]</code>). Rerunning the installer also repairs a damaged install. Details in <a href={`${base}docs/installation.html`}>the installation article</a>.</p>
+      </div>
+    </div>
+  </div>
+</SiteLayout>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#0B0B0D"/>
+  <g transform="translate(80,80) scale(0.625)">
+    <path d="M0 0H44V192H0V0ZM64 0H140L180 40V88L144 124L192 192H136L84 124H64V84H118L136 66V58L118 40H64V0Z" fill-rule="evenodd" clip-rule="evenodd" fill="#FF3B00"/>
+  </g>
+  <text x="240" y="180" font-family="Arial Black, sans-serif" font-size="96" font-weight="900" fill="#F3F2EF">Remy<tspan fill="#FF3B00">.</tspan></text>
+  <text x="82" y="330" font-family="Arial, sans-serif" font-size="44" fill="#F3F2EF">Your agent, on your machine.</text>
+  <text x="82" y="395" font-family="monospace" font-size="30" fill="#888783">Rust-native personal AI agent — gated tools,</text>
+  <text x="82" y="440" font-family="monospace" font-size="30" fill="#888783">durable memory, your choice of model.</text>
+  <rect x="80" y="500" width="300" height="64" fill="#FF3B00"/>
+  <text x="104" y="543" font-family="Arial, sans-serif" font-size="28" font-weight="bold" fill="#FFFFFF">Install Remy</text>
+  <text x="82" y="600" font-family="monospace" font-size="24" fill="#555459">github.com/callenflynn/Remy</text>
+</svg>

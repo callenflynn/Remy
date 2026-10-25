@@ -1,0 +1,43 @@
+# nsDocs configuration for the Remy documentation.
+# Run from website/: source docs/wiki-src/ -> output docs/wiki/.
+# Asset paths are deployment-absolute (/Remy/...) so pages work under the
+# repository-prefixed GitHub Pages base path. build-docs.sh may override
+# the css path via NSDOCS_CSS for local previews.
+site_name: "Remy docs"
+brand_name: "Remy"
+site_url: "https://callenflynn.github.io/Remy/docs/"
+accent_color: "#FF3B00"
+license_text: "Remy is MIT licensed. Docs describe the software as implemented."
+
+repo:
+  url: "https://github.com/callenflynn/Remy"
+  branch: "main"
+
+assets:
+  css: "/Remy/wiki.css"
+  favicon_dark: "/Remy/favicon.svg"
+  favicon_light: "/Remy/favicon.svg"
+
+features:
+  theme_toggle: false
+  clean_stale_files: true
+  edit_button: true
+  copy_button: true
+
+nav:
+  "Start":
+    - index.md
+    - getting-started.md
+    - installation.md
+  "Configure":
+    - configuration.md
+    - providers-and-models.md
+  "Use":
+    - tools-and-security.md
+    - memory.md
+    - interface.md
+    - orchestration.md
+  "Reference":
+    - troubleshooting.md
+    - updates.md
+    - development.md

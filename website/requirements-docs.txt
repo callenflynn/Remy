@@ -1,0 +1,3 @@
+# nsDocs pinned to a verified commit (no released version tags upstream).
+# Install: pip install -r requirements-docs.txt   (use a venv; see README.md)
+git+https://github.com/CStaks/nsDocs.git@26a8e7fd2ac62a5d86d8b4775771aed354e83447

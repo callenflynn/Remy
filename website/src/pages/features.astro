@@ -1,0 +1,225 @@
+---
+import SiteLayout from "../layouts/SiteLayout.astro";
+
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+---
+
+<SiteLayout
+  title="Features"
+  description="What Remy does: gated tool execution, persistent memory, configurable providers, three interfaces, and opt-in orchestration — all from one Rust engine."
+  page="features"
+>
+  <style>
+    .page-head {
+      padding-block: clamp(3rem, 7vw, 5.5rem) clamp(2rem, 4vw, 3rem);
+    }
+    .page-head h1 {
+      max-width: 12ch;
+    }
+    .page-head p {
+      font-size: 1.2rem;
+      color: var(--color-text);
+      max-width: 52ch;
+    }
+    .feat {
+      display: grid;
+      grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+      gap: clamp(1.5rem, 4vw, 3.5rem);
+      padding-block: clamp(2.5rem, 5vw, 4rem);
+      border-top: 1px solid var(--color-border);
+    }
+    .feat.flip {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+    }
+    .feat.flip > div:first-child {
+      order: 2;
+    }
+    .feat h2 {
+      font-size: clamp(1.6rem, 3vw, 2.4rem);
+    }
+    .feat ul {
+      margin: 1rem 0;
+      padding: 0;
+      list-style: none;
+    }
+    .feat li {
+      padding: 0.6rem 0 0.6rem 1.25rem;
+      border-left: 2px solid var(--color-border-strong);
+      margin-bottom: 0.5rem;
+      color: var(--color-text-secondary);
+      font-size: 0.98rem;
+    }
+    .feat li b {
+      color: var(--color-text);
+    }
+    .wide {
+      border-top: 1px solid var(--color-border);
+      padding-block: clamp(2.5rem, 5vw, 4rem);
+    }
+    .wide h2 {
+      max-width: 18ch;
+    }
+    .tri {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0;
+      border: 1px solid var(--color-border);
+      margin-top: 2rem;
+    }
+    .tri > div {
+      padding: 1.5rem;
+      border-left: 1px solid var(--color-border);
+    }
+    .tri > div:first-child {
+      border-left: 0;
+    }
+    .tri h3 {
+      margin-top: 0;
+    }
+    .tri p {
+      font-size: 0.95rem;
+      margin: 0;
+    }
+    .offnote {
+      border: 1px solid var(--color-border-strong);
+      background: var(--color-bg-elevated);
+      padding: 1.25rem 1.5rem;
+      margin-top: 1.5rem;
+    }
+    .offnote p {
+      margin: 0;
+      font-size: 0.95rem;
+    }
+    @media (max-width: 900px) {
+      .feat,
+      .feat.flip {
+        grid-template-columns: 1fr;
+      }
+      .feat.flip > div:first-child {
+        order: 0;
+      }
+      .tri {
+        grid-template-columns: 1fr;
+      }
+      .tri > div {
+        border-left: 0;
+        border-top: 1px solid var(--color-border);
+      }
+      .tri > div:first-child {
+        border-top: 0;
+      }
+    }
+  </style>
+
+  <div class="wrap page-head">
+    <p class="eyebrow">Capabilities</p>
+    <h1>Everything flows through one engine.</h1>
+    <p>
+      Remy is a single Rust process: agent loop, conversations, tools,
+      approvals, memory, scheduler, and usage accounting. These are the
+      parts you’ll actually touch.
+    </p>
+  </div>
+
+  <div class="wrap">
+    <div class="feat">
+      <div>
+        <h2>Gated tools</h2>
+        <p>Filesystem, terminal, and productivity tools — each one classified, then prohibited, allowed, or awaiting your approval.</p>
+      </div>
+      <div>
+        <ul>
+          <li><b>One gate for all of that.</b> Agents, subagents, scheduled tasks, plugins, skills, MCP, and browser actions pass through the very same gate — there is no backdoor.</li>
+          <li><b>Approval means exactly that.</b> Each approval grants access to one tool, with one set of arguments. Change the arguments and Remy asks again.</li>
+          <li><b>No shell unless it really needs it.</b> Terminal commands run as executable-plus-arguments where possible; shell command strings get extra scrutiny.</li>
+          <li><b>Limitations everywhere.</b> Timeouts on runs, supervised child processes, output size limit, and secrets removed from logs.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="feat flip">
+      <div>
+        <h2>Memory that persists</h2>
+        <p>Conversations live in SQLite. Your vault notes stay yours: indexed, searchable, and carried across sessions.</p>
+      </div>
+      <div>
+        <ul>
+          <li><b>Durable conversations.</b> Create, switch, rename, search, and compress long histories into structured summaries.</li>
+          <li><b>Vault retrieval.</b> Obsidian-style Markdown notes indexed with full-text search; indexes rebuild from source.</li>
+          <li><b>Inspectable learning.</b> Observed outcomes become lessons only with evidence, three verified successes at minimum, and every lesson can be listed, disabled, or reversed.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="feat">
+      <div>
+        <h2>Your choice of model</h2>
+        <p>Six provider pathways, live discovery, and a date-annotated backup catalog — never a stealth swap.</p>
+      </div>
+      <div>
+        <ul>
+          <li><b>Adapters.</b> Endpoints compatible with OpenAI and native Messages API from Anthropic, through the correct protocol.</li>
+          <li><b>Roles.</b> Distinct roles for main, subagent, compression, memory, vision, transcription, and TTS models individually.</li>
+          <li><b>Manually ID all.</b> Fresh or custom models can be selected with a unique ID — without a new catalog download.</li>
+          <li><b>Distinctive error types.</b> Each is labeled correctly: rate limiting, credentials, unknown models, and outages.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="wide">
+      <p class="eyebrow">Interfaces</p>
+      <h2>Three ways in, same state.</h2>
+      <div class="tri">
+        <div>
+          <h3>CLI</h3>
+          <p><code>remy chat</code>, <code>remy dashboard</code>, <code>remy doctor</code>, <code>remy update</code> — scriptable, pipe-friendly, the automation API.</p>
+        </div>
+        <div>
+          <h3>TUI</h3>
+          <p>Full-screen chat: streamed output, scrollable transcript, pending approvals resolved inline, slash commands.</p>
+        </div>
+        <div>
+          <h3>GUI</h3>
+          <p>The desktop app, which opens on your usage dashboard. Tokens, budgets, runs, approvals, and memory — with chat right next to it.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="feat">
+      <div>
+        <h2>Orchestration, when you ask</h2>
+        <p>Multi-agent task runs are available — and off until you enable them.</p>
+      </div>
+      <div>
+        <ul>
+          <li><b>Validated plans.</b> Goals decompose into a dependency graph; independent tasks run concurrently up to your limit.</li>
+          <li><b>Budgets with teeth.</b> Run, conversation, agent, and per-request caps with preflight estimates and hard stops.</li>
+          <li><b>Recovery.</b> Checkpoints persist task state, evidence, and usage; interrupted runs resume without replaying side effects blindly.</li>
+        </ul>
+        <div class="offnote">
+          <p><strong>Defaults: orchestration OFF, automatic routing OFF.</strong> New chats use the normal single-agent path with your configured model. Enable with <code>remy orchestrate enable</code> — inspectable, bounded, cancellable.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="wide">
+      <p class="eyebrow">Integrations</p>
+      <h2>It talks to the outside world, carefully.</h2>
+      <div class="tri">
+        <div>
+          <h3>Scheduler</h3>
+          <p>One-time and recurring jobs obey the same policies, budgets, and approvals as interactive work.</p>
+        </div>
+        <div>
+          <h3>Messaging</h3>
+          <p>Discord gateway with approved-sender filtering enforced before any message reaches the agent.</p>
+        </div>
+        <div>
+          <h3>MCP + browser</h3>
+          <p>Stdio and HTTP MCP clients that can’t shadow built-ins or bypass the gate. Chromium automation treats page content as untrusted input, never instructions.</p>
+        </div>
+      </div>
+      <p style="margin-top: 2rem;"><a href={`${base}docs/interface.html`}>Interface guide →</a> <a href={`${base}docs/orchestration.html`} style="margin-left: 1.5rem;">Orchestration guide →</a></p>
+    </div>
+  </div>
+</SiteLayout>

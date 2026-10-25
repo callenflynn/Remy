@@ -1,0 +1,56 @@
+---
+interface Props {
+  id: string;
+  command: string;
+  note?: string;
+  language?: string;
+}
+const { id, command, note, language = "sh" } = Astro.props;
+---
+
+<div class="install-box">
+  <div class="cmd-row">
+    <pre><code class={`language-${language}`} id={id}>{command}</code></pre>
+    <button
+      class="copy-btn"
+      type="button"
+      data-copy-target={id}
+      aria-live="polite"
+    >
+      Copy
+    </button>
+  </div>
+  {note && <p class="copy-note">{note}</p>}
+</div>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-target]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = document.getElementById(btn.dataset.copyTarget ?? "");
+      const text = el?.textContent?.trim() ?? "";
+      if (!text) return;
+      const done = () => {
+        const prev = btn.textContent;
+        btn.textContent = "Copied";
+        window.setTimeout(() => {
+          btn.textContent = prev;
+        }, 1600);
+      };
+      try {
+        await navigator.clipboard.writeText(text);
+        done();
+      } catch {
+        // Clipboard API unavailable (permissions, insecure context):
+        // select the command so the visitor can copy manually.
+        const range = document.createRange();
+        if (el) {
+          range.selectNodeContents(el);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+        btn.textContent = "Select + Ctrl+C";
+      }
+    });
+  });
+</script>

@@ -1,0 +1,56 @@
+---
+interface Props {
+  page?: "home" | "features" | "installation" | "about" | "docs";
+}
+const { page } = Astro.props;
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const docsUrl = `${base}docs/`;
+---
+
+<header class="site-header">
+  <div class="bar wrap">
+    <a class="brand" href={`${base}`} aria-label="Remy home">
+      <img
+        class="brand-logo"
+        src={`${base}remy-wordmark.svg`}
+        alt="Remy"
+        width="114"
+        height="30"
+      />
+    </a>
+    <button
+      class="menu-button"
+      type="button"
+      aria-expanded="false"
+      aria-controls="site-nav"
+      id="menu-button"
+    >
+      Menu
+    </button>
+    <nav class="site-nav" id="site-nav" data-open="false" aria-label="Primary">
+      <a href={`${base}features/`} aria-current={page === "features" ? "page" : undefined}>Features</a>
+      <a href={docsUrl} aria-current={page === "docs" ? "page" : undefined}>Docs</a>
+      <a href="https://github.com/callenflynn/Remy">GitHub</a>
+      <a class="btn btn-primary btn-nav" href={`${base}installation/`}>Install Remy</a>
+    </nav>
+  </div>
+</header>
+
+<script>
+  const btn = document.getElementById("menu-button");
+  const nav = document.getElementById("site-nav");
+  btn?.addEventListener("click", () => {
+    const open = nav?.getAttribute("data-open") === "true";
+    nav?.setAttribute("data-open", String(!open));
+    btn.setAttribute("aria-expanded", String(!open));
+    btn.textContent = open ? "Menu" : "Close";
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && nav?.getAttribute("data-open") === "true") {
+      nav.setAttribute("data-open", "false");
+      btn?.setAttribute("aria-expanded", "false");
+      if (btn) btn.textContent = "Menu";
+      (btn as HTMLElement)?.focus();
+    }
+  });
+</script>

@@ -1,0 +1,71 @@
+# Website: build, validate, and deploy to GitHub Pages.
+# Independent of the Rust release/nightly workflows — website/ only.
+name: deploy-website
+
+on:
+  push:
+    branches: [main]
+    paths: ["website/**", ".github/workflows/deploy-website.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["website/**", ".github/workflows/deploy-website.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install JS deps
+        run: npm ci --no-audit --no-fund
+
+      - name: Install nsDocs (pinned commit)
+        run: pip install -r requirements-docs.txt
+
+      - name: Build docs + site
+        run: npm run build
+
+      - name: Verify output
+        run: npm run check
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}Remy/
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
