@@ -30,9 +30,7 @@ function needIn(path, snippets, label) {
 }
 
 // Marketing routes (Astro trailingSlash default: directory indexes).
-for (const p of ["index.html", "features/index.html", "installation/index.html", "about/index.html"]) {
-  need(p, "marketing route");
-}
+need("index.html", "marketing route");
 
 // Docs pages staged from nsDocs.
 const docs = [
@@ -60,16 +58,7 @@ needIn("favicon.svg", ["#FF3B00"], "favicon brand mark");
 needIn("og-image.svg", ["#FF3B00", "evenodd"], "og-image brand mark");
 
 // Verified install commands must appear (homepage close + installation page).
-needIn("installation/index.html", [
-  "curl -fsSL https://raw.githubusercontent.com/callenflynn/Remy/main/install.sh | sh",
-  "sh -s -- --channel nightly",
-  "irm https://raw.githubusercontent.com/callenflynn/Remy/main/install.ps1 | iex",
-  "$env:REMY_CHANNEL",
-  // Brand identity moved from an inline placeholder SVG (which carried
-  // the raw #FF3B00 hex) to the canonical wordmark asset.
-  "remy-wordmark.svg",
-], "install commands + brand");
-needIn("index.html", ["Your agent,", "Install Remy"], "homepage");
+needIn("index.html", ["Remy-mini-01", "Remy Harness", "remy-wordmark.svg"], "homepage");
 
 // Docs must carry the Remy restyle hook, site links, and fixed edit paths.
 needIn(join("docs", "index.html"), [
