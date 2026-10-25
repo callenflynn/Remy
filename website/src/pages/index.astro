@@ -1,14 +1,12 @@
 ---
 import SiteLayout from "../layouts/SiteLayout.astro";
-import ProviderSelector from "../components/ProviderSelector.astro";
-import InstallCommand from "../components/InstallCommand.astro";
 
 const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
 ---
 
 <SiteLayout
-  title="Your agent, on your machine"
-  description="Remy is a personal AI agent that runs on your machine. It uses your chosen model, asks before acting, and remembers across sessions — one self-contained install."
+  title="Remy: open-source AI models"
+  description="Remy is a series of lightweight open-source AI models. Remy Harness is the harness that runs them. The current model is Remy-mini-01."
   page="home"
 >
   <style>
@@ -21,33 +19,17 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
     .hero h1 .accent {
       color: var(--color-accent);
     }
-    .hero .row {
-      display: grid;
-      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-      gap: clamp(2rem, 5vw, 4.5rem);
-      align-items: start;
-      margin-top: 2rem;
-    }
     .hero .lede {
       font-size: 1.2rem;
       color: var(--color-text);
-      max-width: 38ch;
+      max-width: 42ch;
+      margin-top: 1.5rem;
     }
-    .hero .actions {
+    .actions {
       display: flex;
       flex-wrap: wrap;
       gap: 0.8rem;
       margin-top: 1.75rem;
-    }
-    .hero-side .terminal {
-      margin: 0;
-    }
-    .hero-side .caption {
-      font-family: var(--font-mono);
-      font-size: 0.8rem;
-      color: var(--color-text-muted);
-      margin-top: 0.75rem;
-      max-width: none;
     }
     .pipeline {
       border-block: 1px solid var(--color-border);
@@ -58,7 +40,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       margin: 0;
       padding: 1.75rem 0;
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(3, 1fr);
       gap: 1.5rem;
     }
     .pipeline li {
@@ -83,28 +65,6 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       display: block;
       margin-bottom: 0.35rem;
     }
-    .demo-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
-      gap: clamp(2rem, 5vw, 4.5rem);
-      align-items: start;
-    }
-    .fact {
-      border-top: 1px solid var(--color-border);
-      padding: 1.25rem 0;
-    }
-    .fact h3 {
-      margin-bottom: 0.4rem;
-    }
-    .fact p {
-      margin: 0;
-      font-size: 0.98rem;
-    }
-    .split {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: clamp(2rem, 5vw, 4.5rem);
-    }
     .close {
       border-top: 1px solid var(--color-border);
       padding-bottom: var(--section-gap);
@@ -113,16 +73,6 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       max-width: 14ch;
     }
     @media (max-width: 900px) {
-      .hero .row,
-      .demo-grid,
-      .split {
-        grid-template-columns: 1fr;
-      }
-      .pipeline ol {
-        grid-template-columns: 1fr 1fr;
-      }
-    }
-    @media (max-width: 560px) {
       .pipeline ol {
         grid-template-columns: 1fr;
       }
@@ -131,143 +81,37 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 
   <!-- HERO -->
   <div class="wrap hero">
-    <p class="eyebrow">Rust-native personal AI agent</p>
-    <h1>Your agent, <span class="accent">your</span> machine.</h1>
-    <div class="row">
-    <div>
-      <p class="lede">
-        Remy runs your selected model, gates your tools, and remembers —
-        all from a single install in your home directory.
-      </p>
-      <div class="actions">
-        <a class="btn btn-primary" href={`${base}installation/`}>Install Remy</a>
-        <a class="btn btn-ghost" href={`${base}docs/`}>Read the docs</a>
-      </div>
-    </div>
-    <div class="hero-side">
-      <div class="terminal" role="img" aria-label="Example: installing Remy and starting setup">
-        <div class="term-bar"><span class="lights"><span></span><span></span><span></span></span>terminal</div>
-        <pre><code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/callenflynn/Remy/main/install.sh | sh
-<span class="term-output">install.sh: installed remy 0.1.0 (stable) to ~/remy</span>
-<span class="prompt">$</span> remy setup
-<span class="term-output">welcome → provider → model → key → review → save</span>
-<span class="prompt">$</span> remy chat
-<span class="term-output">remy tui - type /help for commands</span></code></pre>
-      </div>
-      <p class="caption">One command installs. Setup connects your provider. Chat starts.</p>
-    </div>
+    <p class="eyebrow">Open-source AI models</p>
+    <h1>Small models. <span class="accent">Open</span> harness.</h1>
+    <p class="lede">
+      Remy is a series of lightweight open-source AI models. Remy Harness is
+      the harness that runs them. The current model is Remy-mini-01.
+    </p>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://github.com/callenflynn/Remy">GitHub repository</a>
+      <a class="btn btn-ghost" href={`${base}docs/`}>Read the docs</a>
     </div>
   </div>
 
-  <!-- PIPELINE: the page's spine -->
+  <!-- FAMILY -->
   <div class="pipeline">
     <div class="wrap">
       <ol>
-        <li><span class="tick">01</span><b>Intention</b>Describe what you need in plain language from chat, the terminal, or the desktop application.</li>
-        <li class="hot"><span class="tick">02</span><b>Gated tools</b>All file, shell, and network operations go through a single approval check before execution.</li>
-        <li><span class="tick">03</span><b>Evidence</b>Results, checkpoints, and usage are logged, not assumed.</li>
-        <li><span class="tick">04</span><b>Memory</b>Your conversations and vault notes are stored, so the next session picks up where you left off.</li>
+        <li class="hot"><span class="tick">01</span><b>Remy</b>A series of lightweight, open-source models.</li>
+        <li><span class="tick">02</span><b>Remy Harness</b>The harness that runs Remy models and manages their tools and sessions.</li>
+        <li><span class="tick">03</span><b>Remy-mini-01</b>The current Remy model, and the default for the harness.</li>
       </ol>
     </div>
   </div>
 
-  <!-- DEMO: approval flow -->
+  <!-- CURRENT MODEL -->
   <section class="block wrap">
-    <div class="demo-grid">
-      <div>
-        <p class="eyebrow">Approval process</p>
-        <h2>Nothing executes until you give permission.</h2>
-        <p>
-          Remy verifies tool calls prior to execution. Depending on the
-          nature of the action, Remy either blocks, allows, or requests
-          permission to proceed. Permissions apply only to the specified
-          tool call and arguments. They expire and require reapproval in
-          case of changes to the request.
-        </p>
-        <div class="fact">
-          <h3>Permissions are specific</h3>
-          <p>Changed targets need re-approval. Denied operations are never retried through another tool.</p>
-        </div>
-        <div class="fact">
-          <h3>Safe when uncertain</h3>
-          <p>Unknown tools, expired approvals, and missing approval UI all refuse. Nothing executes by default.</p>
-        </div>
-        <div class="fact">
-          <h3>Checkpoints before edit</h3>
-          <p>Remy creates snapshots of your files prior to making significant changes, allowing <code>remy rollback</code> to undo them.</p>
-        </div>
-        <p><a href={`${base}docs/tools-and-security.html`}>How tools and security work →</a></p>
-      </div>
-      <div class="terminal" role="img" aria-label="Example: Remy asking approval before editing a file">
-        <div class="term-bar"><span class="lights"><span></span><span></span><span></span></span>remy chat</div>
-        <pre><code><span class="term-output">[you] refactor the retry loop in scheduler.rs</span>
-[remy] I'll rewrite the backoff in
-  crates/remy-scheduler/src/lib.rs:142.
-
-<span class="prompt">approval: edit_file crates/remy-scheduler/src/lib.rs</span>
-<span class="term-output">  replace backoff_ms(attempt) with capped jitter
-  risk: modifies workspace source; checkpoint taken</span>
-  [Approve]  [Deny]  [Continue turn]</code></pre>
-      </div>
-    </div>
-  </section>
-
-  <hr class="rule" />
-
-  <!-- ENGINE -->
-  <section class="block wrap">
-    <div class="split">
-      <div>
-        <p class="eyebrow">One engine, three faces</p>
-        <h2>Chat, terminal, or desktop — same conversations.</h2>
-        <p>
-          The CLI, the full-screen TUI, and the native GUI are clients of a
-          single in-process engine with one conversation store, one tool
-          registry, one approval queue, and one usage pipeline. Closing one
-          interface never stops work another needs.
-        </p>
-      </div>
-      <div class="terminal" role="img" aria-label="Example: Remy slash commands">
-        <div class="term-bar"><span class="lights"><span></span><span></span><span></span></span>remy tui</div>
-        <pre><code><span class="prompt">&gt;</span> /usage
-<span class="term-output">1,204 tokens · 3 requests · openai/gpt-4o · est. $0.01</span>
-<span class="prompt">&gt;</span> /model claude-sonnet-4-5
-<span class="term-output">switched to anthropic/claude-sonnet-4-5</span>
-<span class="prompt">&gt;</span> /compress
-<span class="term-output">summary kept · 34,102 tokens protected · history intact</span></code></pre>
-      </div>
-    </div>
-  </section>
-
-  <hr class="rule" />
-
-  <!-- PROVIDERS -->
-  <section class="block wrap">
-    <p class="eyebrow">Providers and models</p>
-    <h2 style="max-width: 16ch;">The model you pick is the one that runs.</h2>
+    <p class="eyebrow">Current model</p>
+    <h2>Remy-mini-01</h2>
     <p style="max-width: 62ch;">
-      OpenAI, Anthropic (native API), Gemini, Groq, OpenRouter, or your own
-      OpenAI-compatible endpoint. Live discovery where the provider allows
-      it, a date-stamped fallback catalog otherwise, and manual IDs always
-      accepted. The model you pick is the model that gets called. Remy
-      never silently swaps it after an error, and automatic routing stays
-      off unless you enable it.
+      Remy-mini-01 is the first release in the Remy series. It is lightweight
+      and open source, and it runs through Remy Harness.
     </p>
-    <p><a href={`${base}docs/providers-and-models.html`}>Provider and model guide →</a></p>
-  </section>
-
-  <hr class="rule" />
-
-  <!-- INSTALL -->
-  <section class="block wrap">
-    <p class="eyebrow">Install</p>
-    <h2>One command, into your home directory.</h2>
-    <p style="max-width: 62ch;">
-      One user-level install into <code>~/remy</code> with the binary,
-      config, database, memory, plugins, logs, and backups. Checksums
-      verified, binaries staged, automatic rollback on failure.
-    </p>
-    <ProviderSelector />
   </section>
 
   <hr class="rule" />
@@ -275,22 +119,13 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
   <!-- CLOSE -->
   <section class="block wrap close">
     <p class="eyebrow">Open source (MIT)</p>
-    <h2>It’s open source — go read it.</h2>
+    <h2>Read the code. Run the models.</h2>
     <p>
-      A Rust workspace of about 20 crates, tested adversarially. Start
-      with the docs, install in one command, and keep your data where
-      you can see it.
+      Remy and Remy Harness are open source. Start with the repository and the docs.
     </p>
-    <div class="actions" style="display: flex; gap: 0.8rem; flex-wrap: wrap; margin-top: 1.75rem;">
-      <a class="btn btn-primary" href={`${base}installation/`}>Install Remy</a>
-      <a class="btn btn-ghost" href="https://github.com/callenflynn/Remy">GitHub repository</a>
-    </div>
-    <div style="margin-top: 2rem;">
-      <InstallCommand
-        id="close-cmd"
-        command="curl -fsSL https://raw.githubusercontent.com/callenflynn/Remy/main/install.sh | sh"
-        note="Stable channel, Linux and macOS. Windows uses install.ps1 — see the guide."
-      />
+    <div class="actions">
+      <a class="btn btn-primary" href="https://github.com/callenflynn/Remy">GitHub repository</a>
+      <a class="btn btn-ghost" href="https://github.com/callenflynn/Remy/issues">Issue tracker</a>
     </div>
   </section>
 </SiteLayout>
