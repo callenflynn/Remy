@@ -19,7 +19,14 @@ async def test_migrations_are_versioned_and_idempotent(database) -> None:
             text("SELECT version FROM schema_migrations ORDER BY version")
         )
         versions = [row[0] for row in rows]
-    assert versions == ["0001_initial", "0002_audit_append_only", "0003_single_owner"]
+    assert versions == [
+        "0001_initial",
+        "0002_audit_append_only",
+        "0003_single_owner",
+        "0004_approvals",
+        "0005_memory_lifecycle",
+        "0006_conversation_shares",
+    ]
     async with database.engine.connect() as connection:
         tables = await connection.execute(
             text("SELECT name FROM sqlite_master WHERE type='table'")
@@ -123,6 +130,9 @@ async def test_fresh_migrations_record_audit_guard_in_version_order(
             "0001_initial",
             "0002_audit_append_only",
             "0003_single_owner",
+            "0004_approvals",
+            "0005_memory_lifecycle",
+            "0006_conversation_shares",
         ]
     finally:
         await engine.dispose()

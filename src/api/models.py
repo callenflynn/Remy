@@ -88,6 +88,28 @@ class AuditEvent(Base):
     )
 
 
+class Approval(Base):
+    """A persisted, exact-parameter approval request for a gated action."""
+
+    __tablename__ = "approvals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    requested_by_person_id: Mapped[str] = mapped_column(ForeignKey("people.id"), index=True)
+    action: Mapped[str] = mapped_column(String(128))
+    resource: Mapped[str] = mapped_column(String(256))
+    parameters_json: Mapped[str] = mapped_column(Text, default="{}")
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by_person_id: Mapped[str | None] = mapped_column(
+        ForeignKey("people.id"), nullable=True
+    )
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class TrustGrant(Base):
     """An explicit, scoped, revocable rank-1 capability grant."""
 
@@ -98,6 +120,33 @@ class TrustGrant(Base):
     granted_by_person_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
     capability: Mapped[str] = mapped_column(String(64))
     resource_scope: Mapped[str] = mapped_column(String(256))
+    reason: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_person_id: Mapped[str | None] = mapped_column(
+        ForeignKey("people.id"), nullable=True
+    )
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_audit_event_id: Mapped[str | None] = mapped_column(
+        ForeignKey("audit_events.id"), nullable=True
+    )
+    revoked_audit_event_id: Mapped[str | None] = mapped_column(
+        ForeignKey("audit_events.id"), nullable=True
+    )
+
+
+class ConversationShare(Base):
+    """An explicit, revocable share of a conversation to another person."""
+
+    __tablename__ = "conversation_shares"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    shared_with_person_id: Mapped[str] = mapped_column(ForeignKey("people.id"), index=True)
+    access_level: Mapped[str] = mapped_column(String(16), default="read")
+    created_by_person_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
     reason: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -145,6 +194,9 @@ class Message(Base):
     source: Mapped[str] = mapped_column(String(64), default="chat")
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
 
