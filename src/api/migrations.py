@@ -61,8 +61,21 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
     migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
     if not migration_files:
         raise RuntimeError(f"No versioned SQL migrations found in {MIGRATIONS_DIR}.")
+    if any(path.stem == TRIGGER_VERSION for path in migration_files):
+        raise RuntimeError(
+            f"SQL migration conflicts with reserved version {TRIGGER_VERSION}."
+        )
+    steps: list[tuple[str, Path | None]] = [
+        (path.stem, path) for path in migration_files
+    ]
+    steps.append((TRIGGER_VERSION, None))
+    steps.sort(key=lambda step: step[0])
     applied_now: list[str] = []
     async with engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            # SQLite's default driver mode does not open a transaction for DDL.
+            # Start it explicitly so a failing migration rolls back all DDL/DML.
+            await connection.exec_driver_sql("BEGIN IMMEDIATE")
         await connection.execute(
             text(
                 "CREATE TABLE IF NOT EXISTS schema_migrations ("
@@ -73,12 +86,14 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
         result = await connection.execute(text("SELECT version FROM schema_migrations"))
         applied = {row[0] for row in result.all()}
 
-        for path in migration_files:
-            version = path.stem
+        for version, path in steps:
             if version in applied:
                 continue
-            for statement in _statements(path.read_text(encoding="utf-8")):
-                await connection.exec_driver_sql(statement)
+            if path is None:
+                await _install_audit_guards(connection, connection.dialect.name)
+            else:
+                for statement in _statements(path.read_text(encoding="utf-8")):
+                    await connection.exec_driver_sql(statement)
             await connection.execute(
                 text(
                     "INSERT INTO schema_migrations (version, applied_at) "
@@ -87,17 +102,6 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                 {"version": version, "applied_at": utc_now()},
             )
             applied_now.append(version)
-
-        if TRIGGER_VERSION not in applied:
-            await _install_audit_guards(connection, connection.dialect.name)
-            await connection.execute(
-                text(
-                    "INSERT INTO schema_migrations (version, applied_at) "
-                    "VALUES (:version, :applied_at)"
-                ),
-                {"version": TRIGGER_VERSION, "applied_at": utc_now()},
-            )
-            applied_now.append(TRIGGER_VERSION)
     return applied_now
 
 

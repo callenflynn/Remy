@@ -114,6 +114,9 @@ async def create_person(
     except AuditUnavailable as exc:
         await session.rollback()
         raise PolicyUnavailable(str(exc)) from exc
+    except IntegrityError as exc:
+        await session.rollback()
+        raise InvalidRequest("A person with that subject ID already exists.") from exc
     except SQLAlchemyError as exc:
         await session.rollback()
         raise PolicyUnavailable("Policy storage is unavailable.") from exc
@@ -526,23 +529,61 @@ async def revoke_person(
         raise InvalidRequest("The owner cannot revoke their own identity.")
     if person.trust_rank == int(TrustRank.OWNER):
         raise InvalidRequest("The owner identity cannot be revoked here.")
-    if not person.is_active or person.revoked_at is not None:
-        return person
-
-    person.is_active = False
-    person.revoked_at = utc_now()
-    person.updated_at = utc_now()
+    was_active = person.is_active and person.revoked_at is None
+    now = utc_now()
+    if was_active:
+        person.is_active = False
+        person.revoked_at = now
+        person.updated_at = now
+    revoked_grant_ids: list[str] = []
     try:
-        await session.flush()
-        await add_audit_event(
-            session,
-            actor_id=principal.person_id,
-            action="identity.revoke",
-            decision="allowed",
-            resource=f"person:{person.id}",
-            reason=clean_reason,
-            metadata={"person_id": person.id, "subject_id": person.subject_id},
+        result = await session.execute(
+            select(TrustGrant).where(
+                TrustGrant.person_id == person.id,
+                TrustGrant.revoked_at.is_(None),
+            )
         )
+        active_grants = list(result.scalars())
+        if not was_active and not active_grants:
+            return person
+        for grant in active_grants:
+            grant.revoked_at = now
+            grant.revoked_by_person_id = principal.person_id
+            grant.revocation_reason = f"Revoked by identity revocation: {clean_reason}"
+            await session.flush()
+            event = await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="grant.revoke",
+                decision="allowed",
+                resource=f"grant:{grant.id}",
+                reason=grant.revocation_reason,
+                metadata={
+                    "grant_id": grant.id,
+                    "person_id": grant.person_id,
+                    "capability": grant.capability,
+                    "resource_scope": grant.resource_scope,
+                    "revoked_by_person_id": principal.person_id,
+                    "auto_person_revocation": True,
+                },
+            )
+            grant.revoked_audit_event_id = event.id
+            revoked_grant_ids.append(grant.id)
+        if was_active:
+            await session.flush()
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="identity.revoke",
+                decision="allowed",
+                resource=f"person:{person.id}",
+                reason=clean_reason,
+                metadata={
+                    "person_id": person.id,
+                    "subject_id": person.subject_id,
+                    "revoked_grant_ids": revoked_grant_ids,
+                },
+            )
         await session.commit()
         await session.refresh(person)
     except AuditUnavailable as exc:

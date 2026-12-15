@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import pytest
 
-from src.api.models import TrustGrant, new_id, utc_now
+from src.api.models import Person, TrustGrant, new_id, utc_now
 from src.api.policy import (
     ApprovalRequest,
     PolicyDenied,
     PolicyUnavailable,
+    authorize,
     authorize_calendar_access,
     authorize_code_assistance,
+    authorize_collection,
     authorize_delegation,
     authorize_external_message,
     authorize_file_access,
@@ -22,7 +24,7 @@ from src.api.policy import (
     authorize_terminal_use,
     authorize_tool_invocation,
 )
-from tests.support import audit_events, principal_for
+from tests.support import audit_events, metadata, principal_for
 
 
 async def _insert_grant(
@@ -82,8 +84,9 @@ async def test_rank_one_requires_matching_capability_and_scope(seeded) -> None:
     await _insert_grant(seeded.database, seeded.trusted_id, seeded.owner_id, "calendar", "calendar:primary")
     async with seeded.database.Session() as session:
         await authorize_calendar_access(session, principal, "primary")
-        with pytest.raises(PolicyDenied):
-            await authorize_calendar_access(session, principal, "private")
+        for substituted in ("private", "primary:extra", "primary/../private"):
+            with pytest.raises(PolicyDenied):
+                await authorize_calendar_access(session, principal, substituted)
         with pytest.raises(PolicyDenied):
             await authorize_file_access(session, principal, "/tmp/file")
 
@@ -158,6 +161,92 @@ async def test_delegation_cannot_elevate_rank_or_capabilities(seeded) -> None:
         assert {cap.value for cap in down.capabilities} == {"chat"}
         with pytest.raises(PolicyDenied):
             await authorize_memory_read(session, down, "conv-1")
+
+
+async def test_stale_principal_loses_access_after_grant_revocation_and_demotion(
+    seeded,
+) -> None:
+    friend = await principal_for(seeded.database, seeded.settings, "friend-secret")
+    first_grant = await _insert_grant(
+        seeded.database, seeded.trusted_id, seeded.owner_id, "calendar", "calendar:primary"
+    )
+    async with seeded.database.Session() as session:
+        await authorize_calendar_access(session, friend, "primary")
+    async with seeded.database.Session() as session:
+        grant = await session.get(TrustGrant, first_grant)
+        assert grant is not None
+        grant.revoked_at = utc_now()
+        await session.commit()
+    async with seeded.database.Session() as session:
+        with pytest.raises(PolicyDenied):
+            await authorize_calendar_access(session, friend, "primary")
+
+    await _insert_grant(
+        seeded.database, seeded.trusted_id, seeded.owner_id, "calendar", "calendar:primary"
+    )
+    async with seeded.database.Session() as session:
+        person = await session.get(Person, seeded.trusted_id)
+        assert person is not None
+        person.trust_rank = 2
+        await session.commit()
+    async with seeded.database.Session() as session:
+        with pytest.raises(PolicyDenied):
+            await authorize_calendar_access(session, friend, "primary")
+
+
+async def test_stale_principal_is_denied_after_person_revocation(seeded) -> None:
+    friend = await principal_for(seeded.database, seeded.settings, "friend-secret")
+    async with seeded.database.Session() as session:
+        person = await session.get(Person, seeded.trusted_id)
+        assert person is not None
+        person.is_active = False
+        person.revoked_at = utc_now()
+        await session.commit()
+    async with seeded.database.Session() as session:
+        with pytest.raises(PolicyDenied):
+            await authorize_public_chat(session, friend)
+
+
+async def test_owner_only_grant_and_unknown_capability_are_denied_and_audited(
+    seeded,
+) -> None:
+    await _insert_grant(
+        seeded.database, seeded.trusted_id, seeded.owner_id, "profile:admin", "profiles"
+    )
+    friend = await principal_for(seeded.database, seeded.settings, "friend-secret")
+    async with seeded.database.Session() as session:
+        with pytest.raises(PolicyDenied):
+            await authorize_profile_admin(session, friend)
+        with pytest.raises(PolicyDenied):
+            await authorize(session, friend, "not:real", resource="unknown:resource", action="unknown.action")
+        with pytest.raises(PolicyDenied):
+            await authorize_collection(
+                session,
+                friend,
+                "not:real",
+                resource="unknown:collection",
+                action="unknown.collection",
+            )
+        with pytest.raises(PolicyDenied):
+            await authorize_file_access(session, friend, "/tmp/x", mode="overwrite")
+        with pytest.raises(PolicyDenied):
+            await authorize_calendar_access(session, friend, "primary", mode="delete")
+
+    unknown = await audit_events(
+        seeded.database, action="unknown.action", decision="denied"
+    )
+    assert len(unknown) == 1
+    assert metadata(unknown[0])["unknown_capability"] == "not:real"
+    collection = await audit_events(
+        seeded.database, action="unknown.collection", decision="denied"
+    )
+    assert len(collection) == 1
+    assert (
+        await audit_events(seeded.database, action="file.access", decision="denied")
+    )
+    assert (
+        await audit_events(seeded.database, action="calendar.access", decision="denied")
+    )
 
 
 async def test_missing_grant_storage_denies_rank_one(seeded) -> None:

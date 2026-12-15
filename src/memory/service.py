@@ -2,9 +2,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.errors import ResourceNotFound
+from src.api.audit import AuditUnavailable, add_audit_event
+from src.api.errors import InvalidRequest, ResourceNotFound
 from src.api.models import Conversation, Message, new_id, utc_now
 from src.api.policy import (
+    PolicyUnavailable,
     authorize_memory_collection,
     authorize_memory_read,
     authorize_memory_write,
@@ -18,6 +20,10 @@ class MemoryUnavailable(RuntimeError):
 
 class MemoryNotFound(ResourceNotFound):
     pass
+
+
+VALID_MEMORY_ROLES = frozenset({"user", "assistant", "system"})
+VALID_PROVENANCE = frozenset({"stated", "inferred", "disputed", "imported"})
 
 
 class MemoryService:
@@ -64,17 +70,40 @@ class MemoryService:
             person_id=principal.person_id,
             action="memory.create",
         )
+        clean_title = title.strip() if isinstance(title, str) else ""
+        if not clean_title or len(clean_title) > 200:
+            raise InvalidRequest(
+                "Conversation title must be between 1 and 200 characters."
+            )
+        now = utc_now()
         conversation = Conversation(
             id=new_id(),
             owner_person_id=principal.person_id,
-            title=title.strip() or "New conversation",
-            created_at=utc_now(),
-            updated_at=utc_now(),
+            title=clean_title,
+            created_at=now,
+            updated_at=now,
         )
-        session.add(conversation)
         try:
+            session.add(conversation)
+            await session.flush()
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="memory.conversation.create",
+                decision="allowed",
+                resource=f"conversation:{conversation.id}",
+                reason="Authorized conversation creation.",
+                metadata={
+                    "conversation_id": conversation.id,
+                    "owner_person_id": conversation.owner_person_id,
+                    "actor_person_id": principal.person_id,
+                },
+            )
             await session.commit()
             await session.refresh(conversation)
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
         except SQLAlchemyError as exc:
             await session.rollback()
             raise MemoryUnavailable("Memory storage is unavailable.") from exc
@@ -91,28 +120,70 @@ class MemoryService:
         provenance: str = "stated",
         source: str = "chat",
     ) -> Message:
+        normalized_role = (
+            role if isinstance(role, str) and role in VALID_MEMORY_ROLES else None
+        )
         await authorize_memory_write(
             session,
             principal,
             conversation_id=conversation_id,
+            message_role=normalized_role,
             action="memory.write",
         )
+        if normalized_role is None:
+            raise InvalidRequest("Memory message role is invalid.")
+        if (
+            not isinstance(content, str)
+            or not content.strip()
+            or len(content) > 100_000
+        ):
+            raise InvalidRequest(
+                "Memory message content must be between 1 and 100000 characters."
+            )
+        if not isinstance(provenance, str) or provenance not in VALID_PROVENANCE:
+            raise InvalidRequest("Memory provenance is invalid.")
+        clean_source = source.strip() if isinstance(source, str) else ""
+        if not clean_source or len(clean_source) > 64:
+            raise InvalidRequest(
+                "Memory source must be between 1 and 64 characters."
+            )
         await self._load_conversation(session, conversation_id)
+        now = utc_now()
         message = Message(
             id=new_id(),
             conversation_id=conversation_id,
             actor_person_id=principal.person_id,
-            role=role,
+            role=normalized_role,
             content=content,
             provenance=provenance,
-            source=source,
-            observed_at=utc_now(),
-            created_at=utc_now(),
+            source=clean_source,
+            observed_at=now,
+            created_at=now,
         )
-        session.add(message)
         try:
+            session.add(message)
+            await session.flush()
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="memory.message.append",
+                decision="allowed",
+                resource=f"message:{message.id}",
+                reason="Authorized message append.",
+                metadata={
+                    "message_id": message.id,
+                    "conversation_id": message.conversation_id,
+                    "actor_person_id": message.actor_person_id,
+                    "role": message.role,
+                    "provenance": message.provenance,
+                    "source": message.source,
+                },
+            )
             await session.commit()
             await session.refresh(message)
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
         except SQLAlchemyError as exc:
             await session.rollback()
             raise MemoryUnavailable("Memory storage is unavailable.") from exc

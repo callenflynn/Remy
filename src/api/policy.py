@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.audit import AuditUnavailable, record_audit
-from src.api.models import Person, TrustGrant
+from src.api.models import Conversation, Person, TrustGrant
 from src.api.security import (
     OWNER_ONLY_CAPABILITIES,
     Capability,
@@ -82,6 +82,38 @@ def _person_is_active(person: Person | None) -> bool:
     return person is not None and person.is_active and person.revoked_at is None
 
 
+async def _load_conversation_owner(
+    session: AsyncSession, conversation_id: str
+) -> str | None:
+    try:
+        result = await session.execute(
+            select(Conversation.owner_person_id).where(
+                Conversation.id == conversation_id
+            )
+        )
+        return result.scalar_one_or_none()
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise PolicyUnavailable(
+            "Memory ownership storage is unavailable; the action was denied."
+        ) from exc
+
+
+async def _load_owned_conversation_ids(
+    session: AsyncSession, person_id: str
+) -> list[str]:
+    try:
+        result = await session.execute(
+            select(Conversation.id).where(Conversation.owner_person_id == person_id)
+        )
+        return list(result.scalars())
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise PolicyUnavailable(
+            "Memory ownership storage is unavailable; the action was denied."
+        ) from exc
+
+
 async def _load_grants_or_deny(
     session: AsyncSession, person_id: str
 ) -> list[TrustGrant]:
@@ -133,7 +165,20 @@ async def authorize(
     try:
         cap = Capability(capability)
     except ValueError as exc:
-        raise PolicyDenied(f"Unknown capability: {capability}.") from exc
+        reason = f"Unknown capability: {capability}."
+        await _audit_decision(
+            session,
+            principal,
+            action=action or str(capability),
+            decision="denied",
+            resource=resource,
+            reason=reason,
+            metadata={
+                "subject_id": principal.subject_id,
+                "unknown_capability": str(capability),
+            },
+        )
+        raise PolicyDenied(reason, resource=resource) from exc
 
     resolved_action = action or cap.value
     scope = resource_scope or resource
@@ -188,11 +233,28 @@ async def authorize(
         reason = "Public users cannot access private resources or capabilities."
     elif effective_rank == TrustRank.OWNER:
         granted = cap in allowed_capabilities
-        reason = (
-            f"Owner is authorized for {cap.value}."
-            if granted
-            else f"The delegated principal lacks {cap.value}."
-        )
+        if (
+            granted
+            and cap in {Capability.MEMORY_READ, Capability.MEMORY_WRITE}
+            and scope.startswith("conversation:")
+        ):
+            conversation_id = scope.removeprefix("conversation:")
+            conversation_owner = await _load_conversation_owner(
+                session, conversation_id
+            )
+            if conversation_owner is not None and conversation_owner != person.id:
+                granted = False
+                reason = (
+                    "Owner memory access is restricted to conversations owned by the owner."
+                )
+            else:
+                reason = f"Owner is authorized for {cap.value}."
+        else:
+            reason = (
+                f"Owner is authorized for {cap.value}."
+                if granted
+                else f"The delegated principal lacks {cap.value}."
+            )
     else:
         if cap not in allowed_capabilities:
             granted = False
@@ -210,6 +272,15 @@ async def authorize(
                 if granted
                 else f"No active rank-1 grant for {cap.value} on {scope}."
             )
+
+    if (
+        granted
+        and cap == Capability.MEMORY_WRITE
+        and audit_metadata.get("message_role") not in (None, "user")
+        and effective_rank != TrustRank.OWNER
+    ):
+        granted = False
+        reason = "Only the owner can append non-user memory messages."
 
     audit_metadata["rank"] = int(effective_rank)
     audit_metadata["resource_scope"] = scope
@@ -277,7 +348,20 @@ async def authorize_collection(
     try:
         cap = Capability(capability)
     except ValueError as exc:
-        raise PolicyDenied(f"Unknown capability: {capability}.") from exc
+        reason = f"Unknown capability: {capability}."
+        await _audit_decision(
+            session,
+            principal,
+            action=action or str(capability),
+            decision="denied",
+            resource=resource,
+            reason=reason,
+            metadata={
+                "subject_id": principal.subject_id,
+                "unknown_capability": str(capability),
+            },
+        )
+        raise PolicyDenied(reason, resource=resource) from exc
 
     resolved_action = action or cap.value
     person = await _load_person(session, principal.person_id)
@@ -322,6 +406,18 @@ async def authorize_collection(
             for grant in grants
             if grant.capability == cap.value
         }
+    elif effective_rank == TrustRank.OWNER and cap == Capability.MEMORY_READ:
+        scopes = {
+            f"conversation:{conversation_id}"
+            for conversation_id in await _load_owned_conversation_ids(
+                session, person.id
+            )
+        }
+    audit_scopes = (
+        sorted(scopes)
+        if scopes is not None and effective_rank == TrustRank.TRUSTED
+        else None
+    )
 
     await _audit_decision(
         session,
@@ -335,7 +431,7 @@ async def authorize_collection(
             "rank": int(effective_rank),
             "subject_id": principal.subject_id,
             "delegated": principal.is_delegated,
-            "scopes": sorted(scopes) if scopes is not None else None,
+            "scopes": audit_scopes,
         },
     )
     if not granted:
@@ -379,6 +475,7 @@ async def authorize_memory_write(
     *,
     conversation_id: str | None = None,
     person_id: str | None = None,
+    message_role: str | None = None,
     action: str = "memory.write",
 ) -> AuthorizationResult:
     if conversation_id is not None:
@@ -387,6 +484,7 @@ async def authorize_memory_write(
         scope = f"person:{person_id}"
     else:
         raise ValueError("Memory write authorization needs a conversation or person scope.")
+    metadata = {"message_role": message_role} if message_role is not None else None
     return await authorize(
         session,
         principal,
@@ -394,6 +492,7 @@ async def authorize_memory_write(
         resource=scope,
         resource_scope=scope,
         action=action,
+        metadata=metadata,
     )
 
 
@@ -466,7 +565,23 @@ async def authorize_file_access(
     mode: str = "read",
 ) -> AuthorizationResult:
     if mode not in {"read", "list", "write", "delete"}:
-        raise PolicyDenied(f"Unknown file access mode: {mode}.")
+        reason = f"Unknown file access mode: {mode}."
+        await _audit_decision(
+            session,
+            principal,
+            action="file.access",
+            decision="denied",
+            resource=f"file:{path}",
+            reason=reason,
+            metadata={
+                "capability": Capability.FILES.value,
+                "subject_id": principal.subject_id,
+                "mode": mode,
+            },
+        )
+        raise PolicyDenied(
+            reason, capability=Capability.FILES, resource=f"file:{path}"
+        )
     return await authorize(
         session,
         principal,
@@ -485,7 +600,23 @@ async def authorize_calendar_access(
     mode: str = "read",
 ) -> AuthorizationResult:
     if mode not in {"read", "write"}:
-        raise PolicyDenied(f"Unknown calendar access mode: {mode}.")
+        reason = f"Unknown calendar access mode: {mode}."
+        await _audit_decision(
+            session,
+            principal,
+            action="calendar.access",
+            decision="denied",
+            resource=f"calendar:{calendar_id}",
+            reason=reason,
+            metadata={
+                "capability": Capability.CALENDAR.value,
+                "subject_id": principal.subject_id,
+                "mode": mode,
+            },
+        )
+        raise PolicyDenied(
+            reason, capability=Capability.CALENDAR, resource=f"calendar:{calendar_id}"
+        )
     return await authorize(
         session,
         principal,
