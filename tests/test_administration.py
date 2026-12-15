@@ -1,7 +1,18 @@
 from __future__ import annotations
 
+import pytest
+from sqlalchemy.exc import IntegrityError
+
+from src.api import administration
+from src.api.errors import InvalidRequest
 from src.api.models import Person, TrustGrant
-from tests.support import audit_events, auth, create_conversation_with_message, metadata
+from tests.support import (
+    audit_events,
+    auth,
+    create_conversation_with_message,
+    metadata,
+    principal_for,
+)
 
 
 async def test_non_owner_cannot_administer_profiles_grants_or_ranks(client, seeded) -> None:
@@ -12,6 +23,17 @@ async def test_non_owner_cannot_administer_profiles_grants_or_ranks(client, seed
     assert profile.status_code == 403
     listing = await client.get("/v1/profiles", headers=headers)
     assert listing.status_code == 403
+    existing_grant = await client.post(
+        "/v1/grants",
+        json={
+            "person_id": seeded.trusted_id,
+            "capability": "calendar",
+            "resource_scope": "calendar:primary",
+            "reason": "owner grant",
+        },
+        headers=auth("owner-secret"),
+    )
+    assert existing_grant.status_code == 201
     grant = await client.post(
         "/v1/grants",
         json={
@@ -23,6 +45,16 @@ async def test_non_owner_cannot_administer_profiles_grants_or_ranks(client, seed
         headers=headers,
     )
     assert grant.status_code == 403
+    revoked_by_member = await client.post(
+        f"/v1/grants/{existing_grant.json()['id']}/revoke",
+        json={"reason": "should fail"},
+        headers=headers,
+    )
+    assert revoked_by_member.status_code == 403
+    async with seeded.database.Session() as session:
+        stored_grant = await session.get(TrustGrant, existing_grant.json()["id"])
+        assert stored_grant is not None
+        assert stored_grant.revoked_at is None
     rank = await client.post(
         f"/v1/people/{seeded.public_id}/rank",
         json={"rank": 1, "reason": "should fail"},
@@ -46,7 +78,7 @@ async def test_non_owner_cannot_administer_profiles_grants_or_ranks(client, seed
     denied = await audit_events(
         seeded.database, actor_id=seeded.trusted_id, decision="denied"
     )
-    assert len(denied) >= 7
+    assert len(denied) >= 8
 
 
 async def test_owner_can_create_and_list_agent_profiles(client, seeded) -> None:
@@ -208,8 +240,64 @@ async def test_revoked_person_is_denied_and_audited(client, seeded) -> None:
     assert denied.status_code == 403
     events = await audit_events(seeded.database, action="identity.revoke")
     assert len(events) == 1
+    assert metadata(events[0])["revoked_grant_ids"] == []
     auth_denied = await audit_events(seeded.database, action="authenticate", decision="denied")
     assert len(auth_denied) == 1
+
+
+async def test_revoking_person_also_revokes_active_grants_atomically(
+    client, seeded
+) -> None:
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Shared", "note"
+    )
+    created = await client.post(
+        "/v1/grants",
+        json={
+            "person_id": seeded.trusted_id,
+            "capability": "memory:read",
+            "resource_scope": f"conversation:{conversation_id}",
+            "reason": "shared access",
+        },
+        headers=auth("owner-secret"),
+    )
+    assert created.status_code == 201
+    grant_id = created.json()["id"]
+    assert (
+        await client.get(
+            f"/v1/memory/conversations/{conversation_id}/messages",
+            headers=auth("friend-secret"),
+        )
+    ).status_code == 200
+
+    # Capture a principal before revocation to prove stale authorization objects fail.
+    stale_principal = await principal_for(
+        seeded.database, seeded.settings, "friend-secret"
+    )
+    revoked = await client.post(
+        f"/v1/people/{seeded.trusted_id}/revoke",
+        json={"reason": "compromised"},
+        headers=auth("owner-secret"),
+    )
+    assert revoked.status_code == 200
+    async with seeded.database.Session() as session:
+        grant = await session.get(TrustGrant, grant_id)
+        assert grant is not None
+        assert grant.revoked_at is not None
+        assert grant.revoked_by_person_id == seeded.owner_id
+        assert grant.revoked_audit_event_id is not None
+    grant_events = await audit_events(seeded.database, action="grant.revoke")
+    assert len(grant_events) == 1
+    assert metadata(grant_events[0])["auto_person_revocation"] is True
+    identity_events = await audit_events(seeded.database, action="identity.revoke")
+    assert metadata(identity_events[0])["revoked_grant_ids"] == [grant_id]
+
+    assert stale_principal.person_id == seeded.trusted_id
+    denied = await client.get(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        headers=auth("friend-secret"),
+    )
+    assert denied.status_code == 403
 
 
 async def test_external_identity_link_is_explicit_and_unique(client, seeded) -> None:
@@ -258,6 +346,12 @@ async def test_owner_provisions_people_and_audit_outage_blocks_mutation(
         headers=auth("owner-secret"),
     )
     assert duplicate.status_code == 400
+    duplicate_owner_subject = await client.post(
+        "/v1/people",
+        json={"subject_id": "owner", "trust_rank": 1},
+        headers=auth("owner-secret"),
+    )
+    assert duplicate_owner_subject.status_code == 400
     owner_rank = await client.post(
         "/v1/people",
         json={"subject_id": "another-owner", "trust_rank": 0},
@@ -286,3 +380,52 @@ async def test_owner_provisions_people_and_audit_outage_blocks_mutation(
     async with seeded.database.Session() as session:
         result = await session.execute(select(AgentProfile))
         assert result.scalars().all() == []
+
+
+class _EmptyResult:
+    def scalar_one_or_none(self):
+        return None
+
+
+class _RaceSession:
+    def __init__(self) -> None:
+        self.rolled_back = False
+
+    async def execute(self, statement):
+        return _EmptyResult()
+
+    def add(self, instance) -> None:
+        pass
+
+    async def flush(self) -> None:
+        raise IntegrityError(
+            "INSERT INTO people", {}, Exception("UNIQUE constraint failed")
+        )
+
+    async def rollback(self) -> None:
+        self.rolled_back = True
+
+    async def commit(self) -> None:
+        pass
+
+    async def refresh(self, instance) -> None:
+        pass
+
+
+async def test_duplicate_person_race_returns_invalid_request(
+    seeded, monkeypatch
+) -> None:
+    principal = await principal_for(seeded.database, seeded.settings, "owner-secret")
+
+    async def allow(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        administration, "authorize_identity_management", allow
+    )
+    session = _RaceSession()
+    with pytest.raises(InvalidRequest, match="already exists"):
+        await administration.create_person(
+            session, principal, subject_id="racing-subject", trust_rank=1
+        )
+    assert session.rolled_back is True
