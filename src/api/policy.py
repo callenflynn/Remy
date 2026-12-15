@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.audit import AuditUnavailable, record_audit
-from src.api.models import Person, TrustGrant
+from src.api.models import Conversation, Person, TrustGrant
 from src.api.security import (
     OWNER_ONLY_CAPABILITIES,
     Capability,
@@ -80,6 +80,38 @@ async def _load_person(session: AsyncSession, person_id: str) -> Person | None:
 
 def _person_is_active(person: Person | None) -> bool:
     return person is not None and person.is_active and person.revoked_at is None
+
+
+async def _load_conversation_owner(
+    session: AsyncSession, conversation_id: str
+) -> str | None:
+    try:
+        result = await session.execute(
+            select(Conversation.owner_person_id).where(
+                Conversation.id == conversation_id
+            )
+        )
+        return result.scalar_one_or_none()
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise PolicyUnavailable(
+            "Memory ownership storage is unavailable; the action was denied."
+        ) from exc
+
+
+async def _load_owned_conversation_ids(
+    session: AsyncSession, person_id: str
+) -> list[str]:
+    try:
+        result = await session.execute(
+            select(Conversation.id).where(Conversation.owner_person_id == person_id)
+        )
+        return list(result.scalars())
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise PolicyUnavailable(
+            "Memory ownership storage is unavailable; the action was denied."
+        ) from exc
 
 
 async def _load_grants_or_deny(
@@ -201,11 +233,28 @@ async def authorize(
         reason = "Public users cannot access private resources or capabilities."
     elif effective_rank == TrustRank.OWNER:
         granted = cap in allowed_capabilities
-        reason = (
-            f"Owner is authorized for {cap.value}."
-            if granted
-            else f"The delegated principal lacks {cap.value}."
-        )
+        if (
+            granted
+            and cap in {Capability.MEMORY_READ, Capability.MEMORY_WRITE}
+            and scope.startswith("conversation:")
+        ):
+            conversation_id = scope.removeprefix("conversation:")
+            conversation_owner = await _load_conversation_owner(
+                session, conversation_id
+            )
+            if conversation_owner is not None and conversation_owner != person.id:
+                granted = False
+                reason = (
+                    "Owner memory access is restricted to conversations owned by the owner."
+                )
+            else:
+                reason = f"Owner is authorized for {cap.value}."
+        else:
+            reason = (
+                f"Owner is authorized for {cap.value}."
+                if granted
+                else f"The delegated principal lacks {cap.value}."
+            )
     else:
         if cap not in allowed_capabilities:
             granted = False
@@ -348,6 +397,18 @@ async def authorize_collection(
             for grant in grants
             if grant.capability == cap.value
         }
+    elif effective_rank == TrustRank.OWNER and cap == Capability.MEMORY_READ:
+        scopes = {
+            f"conversation:{conversation_id}"
+            for conversation_id in await _load_owned_conversation_ids(
+                session, person.id
+            )
+        }
+    audit_scopes = (
+        sorted(scopes)
+        if scopes is not None and effective_rank == TrustRank.TRUSTED
+        else None
+    )
 
     await _audit_decision(
         session,
@@ -361,7 +422,7 @@ async def authorize_collection(
             "rank": int(effective_rank),
             "subject_id": principal.subject_id,
             "delegated": principal.is_delegated,
-            "scopes": sorted(scopes) if scopes is not None else None,
+            "scopes": audit_scopes,
         },
     )
     if not granted:
