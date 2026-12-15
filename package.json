@@ -1,0 +1,24 @@
+{
+  "name": "remy-platform-web",
+  "private": true,
+  "scripts": {
+    "dev:web": "next dev src/web",
+    "build:web": "next build src/web",
+    "start:web": "next start src/web",
+    "lint:web": "next lint src/web"
+  },
+  "dependencies": {
+    "next": "14.2.31",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.13.4",
+    "@types/react": "18.3.18",
+    "@types/react-dom": "18.3.5",
+    "autoprefixer": "10.4.20",
+    "postcss": "8.5.3",
+    "tailwindcss": "3.4.17",
+    "typescript": "5.7.3"
+  }
+}
