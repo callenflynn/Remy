@@ -133,7 +133,20 @@ async def authorize(
     try:
         cap = Capability(capability)
     except ValueError as exc:
-        raise PolicyDenied(f"Unknown capability: {capability}.") from exc
+        reason = f"Unknown capability: {capability}."
+        await _audit_decision(
+            session,
+            principal,
+            action=action or str(capability),
+            decision="denied",
+            resource=resource,
+            reason=reason,
+            metadata={
+                "subject_id": principal.subject_id,
+                "unknown_capability": str(capability),
+            },
+        )
+        raise PolicyDenied(reason, resource=resource) from exc
 
     resolved_action = action or cap.value
     scope = resource_scope or resource
@@ -277,7 +290,20 @@ async def authorize_collection(
     try:
         cap = Capability(capability)
     except ValueError as exc:
-        raise PolicyDenied(f"Unknown capability: {capability}.") from exc
+        reason = f"Unknown capability: {capability}."
+        await _audit_decision(
+            session,
+            principal,
+            action=action or str(capability),
+            decision="denied",
+            resource=resource,
+            reason=reason,
+            metadata={
+                "subject_id": principal.subject_id,
+                "unknown_capability": str(capability),
+            },
+        )
+        raise PolicyDenied(reason, resource=resource) from exc
 
     resolved_action = action or cap.value
     person = await _load_person(session, principal.person_id)
@@ -466,7 +492,23 @@ async def authorize_file_access(
     mode: str = "read",
 ) -> AuthorizationResult:
     if mode not in {"read", "list", "write", "delete"}:
-        raise PolicyDenied(f"Unknown file access mode: {mode}.")
+        reason = f"Unknown file access mode: {mode}."
+        await _audit_decision(
+            session,
+            principal,
+            action="file.access",
+            decision="denied",
+            resource=f"file:{path}",
+            reason=reason,
+            metadata={
+                "capability": Capability.FILES.value,
+                "subject_id": principal.subject_id,
+                "mode": mode,
+            },
+        )
+        raise PolicyDenied(
+            reason, capability=Capability.FILES, resource=f"file:{path}"
+        )
     return await authorize(
         session,
         principal,
@@ -485,7 +527,23 @@ async def authorize_calendar_access(
     mode: str = "read",
 ) -> AuthorizationResult:
     if mode not in {"read", "write"}:
-        raise PolicyDenied(f"Unknown calendar access mode: {mode}.")
+        reason = f"Unknown calendar access mode: {mode}."
+        await _audit_decision(
+            session,
+            principal,
+            action="calendar.access",
+            decision="denied",
+            resource=f"calendar:{calendar_id}",
+            reason=reason,
+            metadata={
+                "capability": Capability.CALENDAR.value,
+                "subject_id": principal.subject_id,
+                "mode": mode,
+            },
+        )
+        raise PolicyDenied(
+            reason, capability=Capability.CALENDAR, resource=f"calendar:{calendar_id}"
+        )
     return await authorize(
         session,
         principal,

@@ -7,7 +7,8 @@ from src.api.config import get_settings
 from src.api.errors import InvalidRequest, ResourceNotFound
 from src.api.policy import PolicyDenied, PolicyUnavailable
 from src.api.routes import admin, chat, health, memory
-from src.memory.service import MemoryUnavailable
+from src.api.security import IdentityRejected, IdentityUnavailable
+from src.memory.service import MemoryNotFound, MemoryUnavailable
 
 settings = get_settings()
 app = FastAPI(title="Remy API", version="0.1.0")
@@ -31,6 +32,20 @@ async def policy_unavailable_handler(request: Request, exc: PolicyUnavailable) -
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
+@app.exception_handler(IdentityUnavailable)
+async def identity_unavailable_handler(
+    request: Request, exc: IdentityUnavailable
+) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(IdentityRejected)
+async def identity_rejected_handler(
+    request: Request, exc: IdentityRejected
+) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+
 @app.exception_handler(MemoryUnavailable)
 async def memory_unavailable_handler(request: Request, exc: MemoryUnavailable) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": str(exc)})
@@ -41,6 +56,13 @@ async def audit_unavailable_handler(request: Request, exc: AuditUnavailable) -> 
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
+@app.exception_handler(MemoryNotFound)
+async def memory_not_found_handler(
+    request: Request, exc: MemoryNotFound
+) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
 @app.exception_handler(ResourceNotFound)
 async def not_found_handler(request: Request, exc: ResourceNotFound) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": str(exc)})
@@ -49,6 +71,11 @@ async def not_found_handler(request: Request, exc: ResourceNotFound) -> JSONResp
 @app.exception_handler(InvalidRequest)
 async def invalid_request_handler(request: Request, exc: InvalidRequest) -> JSONResponse:
     return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=500, content={"detail": "An internal error occurred."})
 
 
 app.include_router(health.router)
