@@ -351,6 +351,56 @@ async def test_memory_mutations_emit_separate_content_free_audit_events(
     assert len(write_auth_events) == 1
 
 
+async def test_owner_memory_access_is_restricted_to_owned_conversations(
+    client, seeded
+) -> None:
+    owner_conversation, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Owner notes", "owner marker"
+    )
+    friend_conversation, _ = await create_conversation_with_message(
+        seeded.database, seeded.trusted_id, "Friend notes", "friend marker"
+    )
+    owner_headers = auth("owner-secret")
+
+    assert (
+        await client.get(
+            f"/v1/memory/conversations/{owner_conversation}/messages",
+            headers=owner_headers,
+        )
+    ).status_code == 200
+
+    for path in (
+        f"/v1/memory/conversations/{friend_conversation}/messages",
+        f"/v1/memory/conversations/{friend_conversation}/summary",
+        f"/v1/memory/conversations/{friend_conversation}/export",
+    ):
+        denied = await client.get(path, headers=owner_headers)
+        assert denied.status_code == 403
+        assert "friend marker" not in denied.text
+
+    listing = await client.get("/v1/memory/conversations", headers=owner_headers)
+    assert listing.status_code == 200
+    assert [item["id"] for item in listing.json()] == [owner_conversation]
+
+    search = await client.get("/v1/memory/search?q=marker", headers=owner_headers)
+    assert search.status_code == 200
+    assert [item["content"] for item in search.json()] == ["owner marker"]
+
+    denied_write = await client.post(
+        f"/v1/memory/conversations/{friend_conversation}/messages",
+        json={"role": "user", "content": "owner intrusion"},
+        headers=owner_headers,
+    )
+    assert denied_write.status_code == 403
+    denied_events = await audit_events(
+        seeded.database, actor_id=seeded.owner_id, decision="denied"
+    )
+    assert any(
+        event.action == "memory.read" and friend_conversation in event.resource
+        for event in denied_events
+    )
+
+
 async def test_memory_audit_failure_rolls_back_mutation(
     client, seeded, monkeypatch
 ) -> None:
