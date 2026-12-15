@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from src.api.audit import record_audit
 from src.api.migrations import apply_migrations
-from src.api.models import AuditEvent, ImmutableAuditError
+from src.api.models import AuditEvent, ImmutableAuditError, Person, new_id, utc_now
 from tests.support import audit_events
 
 
@@ -17,7 +17,7 @@ async def test_migrations_are_versioned_and_idempotent(database) -> None:
             text("SELECT version FROM schema_migrations ORDER BY version")
         )
         versions = [row[0] for row in rows]
-    assert versions == ["0001_initial", "0002_audit_append_only"]
+    assert versions == ["0001_initial", "0002_audit_append_only", "0003_single_owner"]
     async with database.engine.connect() as connection:
         tables = await connection.execute(
             text("SELECT name FROM sqlite_master WHERE type='table'")
@@ -80,3 +80,32 @@ async def test_audit_records_are_append_only_in_orm_and_database(database) -> No
     events = await audit_events(database, action="test.action")
     assert len(events) == 1
     assert events[0].reason == "initial"
+
+
+async def test_database_rejects_a_second_rank_zero_person(database) -> None:
+    now = utc_now()
+    first = Person(
+        id=new_id(),
+        subject_id="owner-a",
+        trust_rank=0,
+        is_active=True,
+        created_at=now,
+        updated_at=now,
+    )
+    async with database.Session() as session:
+        session.add(first)
+        await session.commit()
+
+    second = Person(
+        id=new_id(),
+        subject_id="owner-b",
+        trust_rank=0,
+        is_active=True,
+        created_at=now,
+        updated_at=now,
+    )
+    async with database.Session() as session:
+        session.add(second)
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()

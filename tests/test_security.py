@@ -100,6 +100,46 @@ def test_credentials_map_to_subject_only() -> None:
     assert public.rank_cap is TrustRank.PUBLIC
 
 
+async def test_token_configuration_cannot_elevate_stored_rank(client, seeded) -> None:
+    trusted_config = seeded.settings.model_copy(
+        update={
+            "remy_trusted_tokens_json": json.dumps(
+                [{"token": "trusted-owner-token", "subject_id": "owner"}]
+            )
+        }
+    )
+    app.dependency_overrides[get_settings] = lambda: trusted_config
+    trusted_owner = await principal_for(
+        seeded.database, trusted_config, "trusted-owner-token"
+    )
+    assert trusted_owner.rank is TrustRank.TRUSTED
+    assert trusted_owner.can(Capability.CHAT)
+    assert not trusted_owner.can(Capability.PROFILE_ADMIN)
+    response = await client.get(
+        "/v1/profiles", headers=auth("trusted-owner-token")
+    )
+    assert response.status_code == 403
+
+    public_config = seeded.settings.model_copy(
+        update={"remy_public_subject_id": "friend"}
+    )
+    app.dependency_overrides[get_settings] = lambda: public_config
+    public_friend = await principal_for(seeded.database, public_config, "public-secret")
+    assert public_friend.rank is TrustRank.PUBLIC
+    assert public_friend.capabilities == frozenset({Capability.CHAT})
+    response = await client.get(
+        "/v1/memory/conversations", headers=auth("public-secret")
+    )
+    assert response.status_code == 403
+
+    wrong_owner_config = seeded.settings.model_copy(
+        update={"remy_owner_subject_id": "friend"}
+    )
+    app.dependency_overrides[get_settings] = lambda: wrong_owner_config
+    response = await client.get("/v1/profiles", headers=auth("owner-secret"))
+    assert response.status_code == 403
+
+
 async def test_owner_principal_has_owner_rank_and_all_capabilities(seeded) -> None:
     principal = await principal_for(seeded.database, seeded.settings, "owner-secret")
     assert principal.subject_id == "owner"

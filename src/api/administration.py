@@ -114,6 +114,9 @@ async def create_person(
     except AuditUnavailable as exc:
         await session.rollback()
         raise PolicyUnavailable(str(exc)) from exc
+    except IntegrityError as exc:
+        await session.rollback()
+        raise InvalidRequest("A person with that subject ID already exists.") from exc
     except SQLAlchemyError as exc:
         await session.rollback()
         raise PolicyUnavailable("Policy storage is unavailable.") from exc
@@ -532,7 +535,38 @@ async def revoke_person(
     person.is_active = False
     person.revoked_at = utc_now()
     person.updated_at = utc_now()
+    revoked_grant_ids: list[str] = []
     try:
+        result = await session.execute(
+            select(TrustGrant).where(
+                TrustGrant.person_id == person.id,
+                TrustGrant.revoked_at.is_(None),
+            )
+        )
+        now = utc_now()
+        for grant in result.scalars():
+            grant.revoked_at = now
+            grant.revoked_by_person_id = principal.person_id
+            grant.revocation_reason = f"Revoked by identity revocation: {clean_reason}"
+            await session.flush()
+            event = await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="grant.revoke",
+                decision="allowed",
+                resource=f"grant:{grant.id}",
+                reason=grant.revocation_reason,
+                metadata={
+                    "grant_id": grant.id,
+                    "person_id": grant.person_id,
+                    "capability": grant.capability,
+                    "resource_scope": grant.resource_scope,
+                    "revoked_by_person_id": principal.person_id,
+                    "auto_person_revocation": True,
+                },
+            )
+            grant.revoked_audit_event_id = event.id
+            revoked_grant_ids.append(grant.id)
         await session.flush()
         await add_audit_event(
             session,
@@ -541,7 +575,11 @@ async def revoke_person(
             decision="allowed",
             resource=f"person:{person.id}",
             reason=clean_reason,
-            metadata={"person_id": person.id, "subject_id": person.subject_id},
+            metadata={
+                "person_id": person.id,
+                "subject_id": person.subject_id,
+                "revoked_grant_ids": revoked_grant_ids,
+            },
         )
         await session.commit()
         await session.refresh(person)
