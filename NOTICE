@@ -1,0 +1,7 @@
+Remy vendors Hermes Agent from Nous Research.
+
+Upstream project: https://github.com/NousResearch/hermes-agent
+Pinned commit: 1b8780fa5f9c33c4315534287ebe7301d225acf9
+License: MIT; see src/core/LICENSE.
+
+The vendored Hermes source remains under src/core/ with its internal package layout preserved. Remy-specific code and documentation are separate from the upstream source unless explicitly marked otherwise.
