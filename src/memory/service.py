@@ -1,3 +1,5 @@
+import hashlib
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,6 +68,10 @@ def _clean_source(source: str) -> str:
     if not clean or len(clean) > 64:
         raise InvalidRequest("Memory source must be between 1 and 64 characters.")
     return clean
+
+
+def _content_sha256(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
 class MemoryService:
@@ -302,6 +308,9 @@ class MemoryService:
         )
         new_source = _clean_source(source) if source is not None else None
         message = await self._load_message(session, conversation_id, message_id)
+        previous_provenance = message.provenance
+        previous_source = message.source
+        previous_content_hash = _content_sha256(message.content)
         if new_content is not None:
             message.content = new_content
             changed.append("content")
@@ -323,8 +332,12 @@ class MemoryService:
                 "conversation_id": message.conversation_id,
                 "actor_person_id": principal.person_id,
                 "changed": changed,
+                "previous_provenance": previous_provenance,
+                "previous_source": previous_source,
                 "provenance": message.provenance,
                 "source": message.source,
+                "content_sha256_before": previous_content_hash,
+                "content_sha256_after": _content_sha256(message.content),
             },
         )
 
@@ -550,13 +563,15 @@ class MemoryService:
         session: AsyncSession,
         principal: Principal,
         conversation_id: str,
+        *,
+        include_archived: bool = False,
     ) -> dict[str, object]:
         await authorize_memory_read(
             session, principal, conversation_id, action="memory.export"
         )
         conversation = await self._load_conversation(session, conversation_id)
         messages = await self._load_messages(
-            session, conversation_id, include_archived=True
+            session, conversation_id, include_archived=include_archived
         )
         return {"conversation": conversation, "messages": messages}
 

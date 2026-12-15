@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +13,7 @@ from src.api.audit import AuditUnavailable, add_audit_event
 from src.api.errors import InvalidRequest, ResourceNotFound
 from src.api.models import (
     AgentProfile,
+    ConversationShare,
     Person,
     PersonExternalIdentity,
     TrustGrant,
@@ -451,6 +452,8 @@ async def change_rank(
     person.trust_rank = int(new_rank)
     person.updated_at = utc_now()
     revoked_grant_ids: list[str] = []
+    revoked_share_ids: list[str] = []
+    now = utc_now()
     try:
         if new_rank == TrustRank.PUBLIC:
             result = await session.execute(
@@ -459,7 +462,6 @@ async def change_rank(
                     TrustGrant.revoked_at.is_(None),
                 )
             )
-            now = utc_now()
             for grant in result.scalars():
                 grant.revoked_at = now
                 grant.revoked_by_person_id = principal.person_id
@@ -482,6 +484,38 @@ async def change_rank(
                 )
                 grant.revoked_audit_event_id = event.id
                 revoked_grant_ids.append(grant.id)
+            share_result = await session.execute(
+                select(ConversationShare).where(
+                    or_(
+                        ConversationShare.created_by_person_id == person.id,
+                        ConversationShare.shared_with_person_id == person.id,
+                    ),
+                    ConversationShare.revoked_at.is_(None),
+                )
+            )
+            for share in share_result.scalars():
+                share.revoked_at = now
+                share.revoked_by_person_id = principal.person_id
+                share.revocation_reason = f"Revoked by rank demotion: {clean_reason}"
+                await session.flush()
+                event = await add_audit_event(
+                    session,
+                    actor_id=principal.person_id,
+                    action="conversation.share.revoke",
+                    decision="allowed",
+                    resource=f"conversation_share:{share.id}",
+                    reason=share.revocation_reason,
+                    metadata={
+                        "share_id": share.id,
+                        "conversation_id": share.conversation_id,
+                        "shared_with_person_id": share.shared_with_person_id,
+                        "access_level": share.access_level,
+                        "revoked_by_person_id": principal.person_id,
+                        "auto_demotion": True,
+                    },
+                )
+                share.revoked_audit_event_id = event.id
+                revoked_share_ids.append(share.id)
         await session.flush()
         await add_audit_event(
             session,
@@ -495,6 +529,7 @@ async def change_rank(
                 "old_rank": old_rank,
                 "new_rank": int(new_rank),
                 "revoked_grant_ids": revoked_grant_ids,
+                "revoked_share_ids": revoked_share_ids,
             },
         )
         await session.commit()
@@ -536,6 +571,7 @@ async def revoke_person(
         person.revoked_at = now
         person.updated_at = now
     revoked_grant_ids: list[str] = []
+    revoked_share_ids: list[str] = []
     try:
         result = await session.execute(
             select(TrustGrant).where(
@@ -544,7 +580,17 @@ async def revoke_person(
             )
         )
         active_grants = list(result.scalars())
-        if not was_active and not active_grants:
+        share_result = await session.execute(
+            select(ConversationShare).where(
+                or_(
+                    ConversationShare.created_by_person_id == person.id,
+                    ConversationShare.shared_with_person_id == person.id,
+                ),
+                ConversationShare.revoked_at.is_(None),
+            )
+        )
+        active_shares = list(share_result.scalars())
+        if not was_active and not active_grants and not active_shares:
             return person
         for grant in active_grants:
             grant.revoked_at = now
@@ -569,6 +615,29 @@ async def revoke_person(
             )
             grant.revoked_audit_event_id = event.id
             revoked_grant_ids.append(grant.id)
+        for share in active_shares:
+            share.revoked_at = now
+            share.revoked_by_person_id = principal.person_id
+            share.revocation_reason = f"Revoked by identity revocation: {clean_reason}"
+            await session.flush()
+            event = await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="conversation.share.revoke",
+                decision="allowed",
+                resource=f"conversation_share:{share.id}",
+                reason=share.revocation_reason,
+                metadata={
+                    "share_id": share.id,
+                    "conversation_id": share.conversation_id,
+                    "shared_with_person_id": share.shared_with_person_id,
+                    "access_level": share.access_level,
+                    "revoked_by_person_id": principal.person_id,
+                    "auto_person_revocation": True,
+                },
+            )
+            share.revoked_audit_event_id = event.id
+            revoked_share_ids.append(share.id)
         if was_active:
             await session.flush()
             await add_audit_event(
@@ -582,6 +651,7 @@ async def revoke_person(
                     "person_id": person.id,
                     "subject_id": person.subject_id,
                     "revoked_grant_ids": revoked_grant_ids,
+                    "revoked_share_ids": revoked_share_ids,
                 },
             )
         await session.commit()

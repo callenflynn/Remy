@@ -205,10 +205,13 @@ async def summarize_conversation(
 @router.get("/conversations/{conversation_id}/export", response_model=ExportOut)
 async def export_conversation(
     conversation_id: str,
+    include_archived: bool = False,
     principal: Principal = Depends(authenticated_principal),  # noqa: B008
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> ExportOut:
-    result = await service.export_conversation(session, principal, conversation_id)
+    result = await service.export_conversation(
+        session, principal, conversation_id, include_archived=include_archived
+    )
     return ExportOut(
         conversation=ConversationOut.model_validate(result["conversation"]),
         messages=[MessageOut.model_validate(item) for item in result["messages"]],
