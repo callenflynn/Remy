@@ -69,6 +69,12 @@ Removed Hermes's JavaScript/TypeScript test workspace. It contains frontend, des
 
 The post-removal checks all passed. `python3 -m compileall -q src/core` passed, the broad import closure plus `tui_gateway` passed, the Hermes CLI help checks passed, the gateway started in a fresh temporary home, authenticated `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`, and authenticated `POST /v1/chat/completions` returned HTTP 200 with the expected unconfigured-provider error `Codex Responses stream did not emit a terminal response` and `hermes.failed=true`.
 
+### Candidate 7: `src/core/evals/`
+
+Removed Hermes's evaluation harness and probe fixtures. It is development-only; references outside it are CI exclusions, code-health configuration, evaluation manifests, and tooling. It is not imported by the backend runtime. Some evaluation probes referenced the separately removed JavaScript test mock helpers, further confirming that this directory is not part of the serving path.
+
+The post-removal checks all passed. `python3 -m compileall -q src/core` passed, the broad import closure plus `tui_gateway` passed, the Hermes CLI help checks passed, the gateway started in a fresh temporary home, authenticated `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`, and authenticated `POST /v1/chat/completions` returned HTTP 200 with the expected unconfigured-provider error `Codex Responses stream did not emit a terminal response` and `hermes.failed=true`.
+
 ## Next stripping procedure
 
 Before removing any group, inspect its imports and tests. Remove only one candidate group at a time, beginning with clearly removable UI or documentation groups such as `apps/`, `web/`, `ui-tui/`, or an upstream `website/` directory, while preserving Remy's separate `website/` landing page. Keep `pm/`, `hermes_platform/`, `hermes_secret_port/`, `speech/`, `tui_gateway/`, and `bots/` until import and startup evidence proves they are unnecessary.
