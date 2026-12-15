@@ -18,7 +18,7 @@ import sys
 BRAND = '<a class="brand" href="index.html">Remy<span> docs</span></a>'
 # Brand mark served from the marketing site's public assets. Relative
 # (not deployment-absolute) so it resolves on the deployed /Remy/docs/
-# pages, local previews, and file:// — and stays clear of verify-site's
+# pages, local previews, and file://, and stays clear of verify-site's
 # absolute-root `src="/` base-path-leak check. All docs pages are flat
 # in docs/, so one `../` level is correct everywhere.
 BRAND_MARK = '<img class="remy-brand-mark" src="../remy-logo.svg" alt="" width="22" height="22" aria-hidden="true">'
