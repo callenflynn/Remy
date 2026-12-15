@@ -108,6 +108,7 @@ class Approval(Base):
     )
     decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class TrustGrant(Base):

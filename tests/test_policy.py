@@ -117,27 +117,71 @@ class _Approval:
 
 async def test_unavailable_or_rejected_approval_fails_closed(seeded) -> None:
     principal = await principal_for(seeded.database, seeded.settings, "owner-secret")
+    hash_one = "hash-one"
     async with seeded.database.Session() as session:
-        with pytest.raises(PolicyUnavailable):
-            await authorize_terminal_use(session, principal, "vm")
-        with pytest.raises(PolicyUnavailable):
-            await authorize_terminal_use(session, principal, "vm", approval=_Approval(RuntimeError("down")))
         with pytest.raises(PolicyDenied):
-            await authorize_terminal_use(session, principal, "vm", approval=_Approval(False))
-        await authorize_terminal_use(session, principal, "vm", approval=_Approval(True))
+            await authorize_terminal_use(
+                session, principal, "vm", approval=_Approval(True)
+            )
         with pytest.raises(PolicyUnavailable):
+            await authorize_terminal_use(
+                session, principal, "vm", command_hash=hash_one
+            )
+        with pytest.raises(PolicyUnavailable):
+            await authorize_terminal_use(
+                session,
+                principal,
+                "vm",
+                approval=_Approval(RuntimeError("down")),
+                command_hash=hash_one,
+            )
+        with pytest.raises(PolicyDenied):
+            await authorize_terminal_use(
+                session,
+                principal,
+                "vm",
+                approval=_Approval(False),
+                command_hash=hash_one,
+            )
+        await authorize_terminal_use(
+            session,
+            principal,
+            "vm",
+            approval=_Approval(True),
+            command_hash=hash_one,
+        )
+        with pytest.raises(PolicyDenied):
             await authorize_external_message(
                 session, principal, channel="discord", recipient="friend"
+            )
+        with pytest.raises(PolicyUnavailable):
+            await authorize_external_message(
+                session,
+                principal,
+                channel="discord",
+                recipient="friend",
+                content_hash=hash_one,
             )
         await authorize_external_message(
             session,
             principal,
             channel="discord",
             recipient="friend",
+            content_hash=hash_one,
             approval=_Approval(True),
         )
     denied = await audit_events(seeded.database, actor_id=seeded.owner_id, decision="denied")
     assert any(event.action == "terminal.execute" for event in denied)
+    assert any(
+        event.action == "terminal.execute"
+        and "exact command hash" in event.reason
+        for event in denied
+    )
+    assert any(
+        event.action == "external_message.send"
+        and "exact content hash" in event.reason
+        for event in denied
+    )
 
 
 async def test_delegation_cannot_elevate_rank_or_capabilities(seeded) -> None:

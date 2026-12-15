@@ -161,11 +161,15 @@ class ExternalIdentityOut(BaseModel):
 
 
 class ConversationShareCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     access_level: Literal["read", "write"] = "read"
     reason: str = Field(min_length=1, max_length=500)
 
 
 class ConversationShareRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     reason: str = Field(min_length=1, max_length=500)
 
 
@@ -185,6 +189,8 @@ class ConversationShareOut(BaseModel):
 
 
 class ApprovalCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     action: str = Field(min_length=1, max_length=128)
     resource: str = Field(min_length=1, max_length=256)
     parameters: dict[str, Any] = Field(default_factory=dict)
@@ -192,6 +198,8 @@ class ApprovalCreate(BaseModel):
 
 
 class ApprovalDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     reason: str | None = Field(default=None, max_length=500)
 
 
@@ -209,9 +217,12 @@ class ApprovalOut(BaseModel):
     decided_by_person_id: str | None
     decision_reason: str | None
     consumed_at: datetime | None
+    expired_at: datetime | None = None
 
 
 class ActionAuthorize(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     kind: Literal["terminal", "external_message"]
     target: str | None = Field(default=None, min_length=1, max_length=256)
     channel: str | None = Field(default=None, min_length=1, max_length=64)
