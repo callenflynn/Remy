@@ -9,6 +9,13 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     cors_origins: str = "http://localhost:3000"
 
+    # These credentials come from a deployment secret store, never source control.
+    # Missing owner authentication is an unavailable service, not anonymous access.
+    remy_owner_subject_id: str = "owner"
+    remy_owner_token: str | None = None
+    remy_public_token: str | None = None
+    remy_trusted_tokens_json: str = "[]"
+
     omniroute_base_url: str = "http://localhost:20128/v1"
     direct_base_url: str | None = None
     provider_api_key: str | None = None
