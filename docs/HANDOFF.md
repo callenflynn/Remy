@@ -93,6 +93,12 @@ Removed Hermes's Docker image, supervisor, entrypoint, and sandbox packaging fil
 
 The post-removal checks all passed. `python3 -m compileall -q src/core` passed, the broad import closure plus `tui_gateway` and `terminal_backends.docker` passed, the Hermes CLI help checks passed, the gateway started in a fresh temporary home, authenticated `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`, and authenticated `POST /v1/chat/completions` returned HTTP 200 with the expected unconfigured-provider error `Codex Responses stream did not emit a terminal response` and `hermes.failed=true`.
 
+### Candidate 11: `src/core/scripts/ci/`
+
+Removed Hermes's CI-only scripts subtree. It contains workflow classifiers, lint/guard programs, CI reporters, and test-environment helpers. No serving-path package imports it; runtime-adjacent packaging modules under `scripts/bundles/` and `scripts/releases/` were retained because `pm/cli.py` and `hermes_cli/release_channels.py` lazily import them.
+
+The post-removal checks all passed. `python3 -m compileall -q src/core` passed, the broad import closure plus `tui_gateway` and `terminal_backends.docker` passed, the Hermes CLI help checks passed, the gateway started in a fresh temporary home, authenticated `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`, and authenticated `POST /v1/chat/completions` returned HTTP 200 with the expected unconfigured-provider error `Codex Responses stream did not emit a terminal response` and `hermes.failed=true`.
+
 ## Next stripping procedure
 
 Before removing any group, inspect its imports and tests. Remove only one candidate group at a time, beginning with clearly removable UI or documentation groups such as `apps/`, `web/`, `ui-tui/`, or an upstream `website/` directory, while preserving Remy's separate `website/` landing page. Keep `pm/`, `hermes_platform/`, `hermes_secret_port/`, `speech/`, `tui_gateway/`, and `bots/` until import and startup evidence proves they are unnecessary.
