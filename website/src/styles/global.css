@@ -8,10 +8,12 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: hidden;
 }
 
 body {
   margin: 0;
+  overflow-x: hidden;
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-body);
@@ -91,8 +93,9 @@ pre {
 }
 
 .wrap {
+  width: 100%;
   padding-inline: var(--gutter);
-  max-width: 88rem;
+  max-width: none;
 }
 
 section.block {
