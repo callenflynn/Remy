@@ -529,12 +529,12 @@ async def revoke_person(
         raise InvalidRequest("The owner cannot revoke their own identity.")
     if person.trust_rank == int(TrustRank.OWNER):
         raise InvalidRequest("The owner identity cannot be revoked here.")
-    if not person.is_active or person.revoked_at is not None:
-        return person
-
-    person.is_active = False
-    person.revoked_at = utc_now()
-    person.updated_at = utc_now()
+    was_active = person.is_active and person.revoked_at is None
+    now = utc_now()
+    if was_active:
+        person.is_active = False
+        person.revoked_at = now
+        person.updated_at = now
     revoked_grant_ids: list[str] = []
     try:
         result = await session.execute(
@@ -543,8 +543,10 @@ async def revoke_person(
                 TrustGrant.revoked_at.is_(None),
             )
         )
-        now = utc_now()
-        for grant in result.scalars():
+        active_grants = list(result.scalars())
+        if not was_active and not active_grants:
+            return person
+        for grant in active_grants:
             grant.revoked_at = now
             grant.revoked_by_person_id = principal.person_id
             grant.revocation_reason = f"Revoked by identity revocation: {clean_reason}"
@@ -567,20 +569,21 @@ async def revoke_person(
             )
             grant.revoked_audit_event_id = event.id
             revoked_grant_ids.append(grant.id)
-        await session.flush()
-        await add_audit_event(
-            session,
-            actor_id=principal.person_id,
-            action="identity.revoke",
-            decision="allowed",
-            resource=f"person:{person.id}",
-            reason=clean_reason,
-            metadata={
-                "person_id": person.id,
-                "subject_id": person.subject_id,
-                "revoked_grant_ids": revoked_grant_ids,
-            },
-        )
+        if was_active:
+            await session.flush()
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="identity.revoke",
+                decision="allowed",
+                resource=f"person:{person.id}",
+                reason=clean_reason,
+                metadata={
+                    "person_id": person.id,
+                    "subject_id": person.subject_id,
+                    "revoked_grant_ids": revoked_grant_ids,
+                },
+            )
         await session.commit()
         await session.refresh(person)
     except AuditUnavailable as exc:

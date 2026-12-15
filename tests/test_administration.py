@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from src.api import administration
 from src.api.audit import AuditUnavailable
 from src.api.errors import InvalidRequest
-from src.api.models import AgentProfile, Person, TrustGrant
+from src.api.models import AgentProfile, Person, PersonExternalIdentity, TrustGrant, utc_now
 from tests.support import (
     audit_events,
     auth,
@@ -429,6 +429,20 @@ async def test_admin_mutations_rollback_when_domain_audit_fails(
     )
     assert existing_grant.status_code == 201
     existing_grant_id = existing_grant.json()["id"]
+    original_profile = await client.post(
+        "/v1/profiles",
+        json={"name": "Original"},
+        headers=auth("owner-secret"),
+    )
+    assert original_profile.status_code == 201
+    original_profile_id = original_profile.json()["id"]
+    created_person = await client.post(
+        "/v1/people",
+        json={"subject_id": "rollback-target", "trust_rank": 2},
+        headers=auth("owner-secret"),
+    )
+    assert created_person.status_code == 201
+    created_person_id = created_person.json()["id"]
 
     async def fail_audit(*args, **kwargs):
         raise AuditUnavailable(
@@ -436,9 +450,14 @@ async def test_admin_mutations_rollback_when_domain_audit_fails(
         )
 
     monkeypatch.setattr(administration, "add_audit_event", fail_audit)
-    profile = await client.post(
+    profile_create = await client.post(
         "/v1/profiles",
         json={"name": "Should not persist"},
+        headers=auth("owner-secret"),
+    )
+    profile_update = await client.patch(
+        f"/v1/profiles/{original_profile_id}",
+        json={"name": "Changed"},
         headers=auth("owner-secret"),
     )
     grant = await client.post(
@@ -451,25 +470,104 @@ async def test_admin_mutations_rollback_when_domain_audit_fails(
         },
         headers=auth("owner-secret"),
     )
+    grant_revoke = await client.post(
+        f"/v1/grants/{existing_grant_id}/revoke",
+        json={"reason": "must roll back"},
+        headers=auth("owner-secret"),
+    )
     demotion = await client.post(
         f"/v1/people/{seeded.trusted_id}/rank",
         json={"rank": 2, "reason": "must roll back"},
         headers=auth("owner-secret"),
     )
-    assert profile.status_code == 503
-    assert grant.status_code == 503
-    assert demotion.status_code == 503
+    person_create = await client.post(
+        "/v1/people",
+        json={"subject_id": "must-not-exist", "trust_rank": 2},
+        headers=auth("owner-secret"),
+    )
+    person_revoke = await client.post(
+        f"/v1/people/{created_person_id}/revoke",
+        json={"reason": "must roll back"},
+        headers=auth("owner-secret"),
+    )
+    external_link = await client.post(
+        f"/v1/people/{created_person_id}/external-identities",
+        json={"connector": "discord", "external_id": "rollback-link"},
+        headers=auth("owner-secret"),
+    )
+    for response in (
+        profile_create,
+        profile_update,
+        grant,
+        grant_revoke,
+        demotion,
+        person_create,
+        person_revoke,
+        external_link,
+    ):
+        assert response.status_code == 503
 
     async with seeded.database.Session() as session:
         profiles = (await session.execute(select(AgentProfile))).scalars().all()
         grants = (await session.execute(select(TrustGrant))).scalars().all()
-        person = await session.get(Person, seeded.trusted_id)
-    assert profiles == []
+        people = (await session.execute(select(Person))).scalars().all()
+        links = (
+            await session.execute(select(PersonExternalIdentity))
+        ).scalars().all()
+        trusted = await session.get(Person, seeded.trusted_id)
+        target = await session.get(Person, created_person_id)
+    assert [(item.id, item.name) for item in profiles] == [
+        (original_profile_id, "Original")
+    ]
     assert len(grants) == 1
     assert grants[0].id == existing_grant_id
     assert grants[0].revoked_at is None
-    assert person is not None
-    assert person.trust_rank == 1
+    assert "must-not-exist" not in {item.subject_id for item in people}
+    assert links == []
+    assert trusted is not None
+    assert trusted.trust_rank == 1
+    assert target is not None
+    assert target.is_active is True
+
+
+async def test_revoking_already_inactive_person_revokes_orphaned_grants(
+    client, seeded
+) -> None:
+    created = await client.post(
+        "/v1/grants",
+        json={
+            "person_id": seeded.trusted_id,
+            "capability": "calendar",
+            "resource_scope": "calendar:primary",
+            "reason": "leftover grant",
+        },
+        headers=auth("owner-secret"),
+    )
+    assert created.status_code == 201
+    grant_id = created.json()["id"]
+    async with seeded.database.Session() as session:
+        person = await session.get(Person, seeded.trusted_id)
+        assert person is not None
+        person.is_active = False
+        person.revoked_at = utc_now()
+        await session.commit()
+
+    response = await client.post(
+        f"/v1/people/{seeded.trusted_id}/revoke",
+        json={"reason": "cleanup old state"},
+        headers=auth("owner-secret"),
+    )
+    assert response.status_code == 200
+    async with seeded.database.Session() as session:
+        grant = await session.get(TrustGrant, grant_id)
+        assert grant is not None
+        assert grant.revoked_at is not None
+        assert grant.revoked_audit_event_id is not None
+    revocations = await audit_events(
+        seeded.database, action="grant.revoke", decision="allowed"
+    )
+    assert len(revocations) == 1
+    assert metadata(revocations[0])["auto_person_revocation"] is True
 
 
 async def test_duplicate_person_race_returns_invalid_request(
