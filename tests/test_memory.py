@@ -110,11 +110,12 @@ async def test_rank_one_receives_only_explicitly_scoped_memory_and_cannot_escala
     assert messages.status_code == 200
     assert messages.json()[0]["content"] == "apple shared note"
 
-    assert (
-        await client.get(
-            f"/v1/memory/conversations/{hidden_id}/messages", headers=headers
-        )
-    ).status_code == 403
+    hidden_messages = await client.get(
+        f"/v1/memory/conversations/{hidden_id}/messages", headers=headers
+    )
+    assert hidden_messages.status_code == 403
+    assert "banana private note" not in hidden_messages.text
+    assert "message_count" not in hidden_messages.text
 
     listing = await client.get("/v1/memory/conversations", headers=headers)
     assert listing.status_code == 200
@@ -135,23 +136,28 @@ async def test_rank_one_receives_only_explicitly_scoped_memory_and_cannot_escala
     assert "apple shared note" in summary.json()["summary"]
     assert "banana private note" not in summary.json()["summary"]
 
-    assert (
-        await client.get(
-            f"/v1/memory/conversations/{hidden_id}/summary", headers=headers
-        )
-    ).status_code == 403
-    assert (
-        await client.get(
-            f"/v1/memory/conversations/{hidden_id}/export", headers=headers
-        )
-    ).status_code == 403
+    hidden_summary = await client.get(
+        f"/v1/memory/conversations/{hidden_id}/summary", headers=headers
+    )
+    assert hidden_summary.status_code == 403
+    assert "banana private note" not in hidden_summary.text
+    assert "message_count" not in hidden_summary.text
+    hidden_export = await client.get(
+        f"/v1/memory/conversations/{hidden_id}/export", headers=headers
+    )
+    assert hidden_export.status_code == 403
+    assert "banana private note" not in hidden_export.text
+    assert "message_count" not in hidden_export.text
 
     exported = await client.get(
         f"/v1/memory/conversations/{allowed_id}/export", headers=headers
     )
     assert exported.status_code == 200
-    contents = [item["content"] for item in exported.json()["messages"]]
-    assert contents == ["apple shared note"]
+    exported_messages = exported.json()["messages"]
+    assert [item["content"] for item in exported_messages] == ["apple shared note"]
+    assert exported_messages[0]["provenance"] == "stated"
+    assert exported_messages[0]["source"] == "chat"
+    assert exported_messages[0]["observed_at"]
 
     # A searched result from another conversation is still denied by scope.
     assert (
