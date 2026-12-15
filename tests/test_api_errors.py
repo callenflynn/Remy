@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+from fastapi import Depends
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -12,8 +13,14 @@ from src.api.main import (
     identity_unavailable_handler,
     unhandled_exception_handler,
 )
-from src.api.security import IdentityRejected, IdentityUnavailable
-from tests.support import auth
+from src.api.policy import authorize_terminal_use
+from src.api.security import (
+    IdentityRejected,
+    IdentityUnavailable,
+    Principal,
+    authenticated_principal,
+)
+from tests.support import audit_events, auth, metadata
 
 
 async def test_memory_not_found_returns_safe_404(client, seeded) -> None:
@@ -159,6 +166,44 @@ async def test_identity_and_unexpected_error_handlers_return_safe_json() -> None
     assert json.loads(body) == {"detail": "An internal error occurred."}
     for leaked in ("super-secret", "sqlite", "RuntimeError", "Traceback"):
         assert leaked not in body
+
+
+async def test_approval_outage_returns_safe_503_through_api(client, seeded) -> None:
+    path = "/__test_approval_outage__"
+
+    class BrokenApproval:
+        async def approve(self, request) -> bool:
+            raise RuntimeError("approval backend password=super-secret")
+
+    async def approval_route(
+        principal: Principal = Depends(authenticated_principal),  # noqa: B008
+        session=Depends(get_session),  # noqa: B008
+    ) -> dict[str, bool]:
+        await authorize_terminal_use(
+            session, principal, "vm", approval=BrokenApproval()
+        )
+        return {"approved": True}
+
+    app.add_api_route(path, approval_route, methods=["POST"])
+    try:
+        response = await client.post(path, headers=auth("owner-secret"))
+        assert response.status_code == 503
+        assert response.json() == {
+            "detail": "Approval service is unavailable; the action was denied."
+        }
+        assert "super-secret" not in response.text
+        denied = await audit_events(
+            seeded.database, action="terminal.execute", decision="denied"
+        )
+        assert len(denied) == 1
+        assert "super-secret" not in (denied[0].metadata_json or "")
+        assert metadata(denied[0])["approval"] == "unavailable"
+    finally:
+        app.router.routes = [
+            route
+            for route in app.router.routes
+            if getattr(route, "path", None) != path
+        ]
 
 
 async def test_unexpected_route_exception_returns_redacted_500(client, seeded) -> None:
