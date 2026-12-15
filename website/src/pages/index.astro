@@ -51,8 +51,8 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       mask-image: radial-gradient(ellipse 72% 68% at 50% 50%, #000 38%, rgba(0, 0, 0, 0.78) 64%, transparent 100%);
     }
 
-    .study { min-height: clamp(18rem, 42vw, 34rem); border-block: 1px solid var(--color-border); background: rgba(18, 19, 22, 0.84); }
-    .study-art img { width: min(72rem, 110%); top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-3deg); opacity: 0.3; }
+    .study { min-height: clamp(14rem, 42vw, 34rem); border-block: 1px solid var(--color-border); background: transparent; }
+    .study-art img { width: min(90rem, 100%); top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-3deg); opacity: 0.3; }
 
     .explore-art img {
       width: min(31rem, 44vw);
@@ -70,10 +70,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       opacity: 0.15;
     }
 
-    .hero::before,
-    .study::before,
-    .explore::before,
-    .note::before {
+    .hero::before {
       content: "";
       position: absolute;
       z-index: 0;
@@ -113,7 +110,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       .idea:last-child { grid-column: auto; }
 
       .study-art img {
-        width: min(48rem, 145vw);
+        width: 100%;
         opacity: 0.22;
       }
 
