@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     # Missing owner authentication is an unavailable service, not anonymous access.
     remy_owner_subject_id: str = "owner"
     remy_owner_token: str | None = None
+    remy_public_subject_id: str = "public"
     remy_public_token: str | None = None
     remy_trusted_tokens_json: str = "[]"
 
