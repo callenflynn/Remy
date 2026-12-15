@@ -125,4 +125,34 @@ After every candidate removal, the compile/import checks, gateway startup, authe
 
 ## User-owned files intentionally left alone
 
-The existing Astro landing page under `website/` was not changed. The existing Remy scaffold under `src/api`, `src/connectors`, `src/memory`, `src/runtime`, `src/worker`, and `src/web` was not changed. Remy-specific implementation remains separate from the vendored Hermes source.
+During the Hermes baseline and stripping phases, the existing Astro landing page under `website/` and the Remy scaffold under `src/api`, `src/connectors`, `src/memory`, `src/runtime`, `src/worker`, and `src/web` were left unchanged. The Astro landing page remains unchanged from `main`.
+
+## Remy authorization foundation
+
+The initial trust-ranked chat implementation was audited before further work. Findings: authentication relied only on static bearer configuration with no stored Person or AgentProfile records; rank-1 capabilities came from token JSON instead of scoped, revocable grants with provenance; there were no identity or grant revocation checks; memory had no ownership, scope, summary, export, search, or provenance enforcement; the audit table was mutable and had no database append-only guard; schema setup depended on `create_all`; chat-route tests covered only a few token unit cases; and DB/audit outages were not tested.
+
+Implemented in the separate Remy tree:
+
+- `migrations/0001_initial.sql` and `src/api/migrations.py`: versioned SQL migrations for `people`, `person_external_identities`, `agent_profiles`, `trust_grants`, `audit_events`, `conversations`, and `messages` with memory provenance fields. Migration `0002_audit_append_only` installs dialect-specific database triggers that reject audit updates and deletes. `src.api.migrations` applies migrations and bootstraps the configured owner/public Person rows; production no longer relies on `create_all`.
+- `src/api/models.py`, `src/api/security.py`: Person, explicit external identity links, AgentProfile, TrustGrant, append-only AuditEvent, and authenticated token-to-subject resolution that requires an active provisioned Person. Rank and revocation come from policy storage; claimed names, headers, and message content are never trusted. Owner-only capabilities cannot be placed in trusted-token configuration or rank-1 grants. Missing, malformed, unknown, and revoked-identity authentication failures are recorded as denied audit events without storing bearer token values.
+- `src/api/policy.py`: reusable fail-closed authorization for public chat, memory read/write, tools, terminal, files, calendar, code, external messages, delegation, profile administration, grants, rank changes, and identity management. Missing identity, policy storage, grant/revocation lookup, audit, or required approval denies the action. Delegation cannot elevate rank or grant capabilities the caller lacks. Every decision is audited, with allowed and denied records.
+- `src/api/administration.py`, `src/api/routes/admin.py`: owner-only Person provision/list, profile create/list/update, grant create/revoke, rank change, identity revocation, and explicit external-identifier linking, each with audit records. Rank demotion revokes active grants and records both events. Authorization decisions and domain mutation events use distinct audit action names.
+- `src/memory/service.py`, `src/api/routes/memory.py`: conversation ownership and scoped grants enforced for list, read, search, summary, export, and write. Rank 2 is denied all memory access; rank 1 sees only explicitly scoped conversations; search results and summaries are restricted to authorized source conversations; writes preserve actor, provenance, source, and observation time; storage failures fail closed.
+- `tests/`: integration tests use a temporary SQLite database with the real versioned migrations, covering token failures, owner/trusted/public access, missing/invalid configuration, DB and audit outages, revoked identities and grants, direct and indirect memory access, delegation, administration, rank changes, and append-only audit enforcement.
+
+### Post-implementation checks
+
+| Check | Result |
+|---|---|
+| `.venv-remy` recreated with `pip install -e '.[dev]'` | Passed. Temporary environment is ignored and not tracked. |
+| `PYTHONPATH=. .venv-remy/bin/python -m pytest -q` | 43 passed. |
+| `.venv-remy/bin/ruff check src tests` | All checks passed; `src/core` is excluded as vendored upstream code. |
+| Hermes compile check | `python3 -m compileall -q src/core` passed. |
+| Hermes import closure | Passed for all twelve baseline modules using `.venv-hermes314/bin/python` with `PYTHONPATH=src/core`. |
+| Hermes CLI checks | `hermes --help`, `hermes gateway --help`, `hermes gateway run --help`, and `hermes serve --help` passed from the vendored tree. |
+| Hermes gateway smoke | Started in a fresh temporary `HERMES_HOME` on gateway port `18778` and API port `18779`. Authenticated `GET /health` returned HTTP 200 with `{"status":"ok","platform":"hermes-agent","version":"unknown"}`. Authenticated `POST /v1/chat/completions` returned HTTP 200 with `hermes.completed=false`, `hermes.failed=true`, and `error_code=agent_error` because no provider was configured. No model completion was fabricated. |
+| Repository hygiene | `website/` has no diff from `main`; `src/core` has no working-tree changes; `src/core/LICENSE`, `src/core/UPSTREAM.md`, and root `NOTICE` are present; no credentials or virtual environments are tracked. |
+
+The system-wide `hermes` launcher on this machine resolved a separate runtime that rejected `--listen`; the pinned vendored tree was tested directly instead. No temporary API key or smoke data remains in the repository or temp directories.
+
+Known limitations of this pass: migration and append-only trigger DDL were exercised on SQLite; the Postgres trigger branch is implemented but was not run against a live Postgres server. Approval and delegation exist as reusable fail-closed policy boundaries; no persistent approval store or sub-agent runtime is wired yet.
