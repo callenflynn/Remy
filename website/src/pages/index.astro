@@ -17,61 +17,72 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       isolation: isolate;
     }
 
-    .art-backdrop {
+    .hero,
+    .explore,
+    .note {
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero-inner,
+    .explore-grid,
+    .note-inner {
+      position: relative;
+      z-index: 1;
+    }
+
+    .section-art {
       position: absolute;
-      z-index: -1;
+      z-index: 0;
       inset: 0;
       overflow: hidden;
       pointer-events: none;
     }
 
-    .art-backdrop::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background:
-        radial-gradient(circle at 78% 12%, rgba(255, 59, 0, 0.14), transparent 27rem),
-        radial-gradient(circle at 12% 57%, rgba(255, 59, 0, 0.08), transparent 24rem);
-    }
-
-    .art-backdrop img {
+    .section-art img {
       position: absolute;
       display: block;
       max-width: none;
-      filter: sepia(1) saturate(7) hue-rotate(328deg) brightness(0.72) contrast(1.22);
+      filter: sepia(1) saturate(7) hue-rotate(328deg) brightness(0.7) contrast(1.24);
       mix-blend-mode: screen;
-      opacity: 0.28;
-    }
-
-    .art-backdrop .art-horizontal {
-      width: min(76rem, 84vw);
-      top: 5rem;
-      right: -15rem;
-      transform: rotate(-3deg);
-    }
-
-    .art-backdrop .art-left {
-      width: min(24rem, 32vw);
-      top: 18rem;
-      left: -8rem;
       opacity: 0.2;
-      transform: rotate(5deg);
+      -webkit-mask-image: radial-gradient(ellipse 72% 68% at 50% 50%, #000 38%, rgba(0, 0, 0, 0.78) 64%, transparent 100%);
+      mask-image: radial-gradient(ellipse 72% 68% at 50% 50%, #000 38%, rgba(0, 0, 0, 0.78) 64%, transparent 100%);
     }
 
-    .art-backdrop .art-right {
-      width: min(25rem, 34vw);
-      top: 62rem;
-      right: -7rem;
-      opacity: 0.18;
-      transform: rotate(-6deg);
+    .hero-art img {
+      width: min(72rem, 86vw);
+      top: -4rem;
+      right: -13rem;
+      transform: rotate(-3deg);
+      opacity: 0.25;
     }
 
-    .art-backdrop::after {
+    .explore-art img {
+      width: min(31rem, 44vw);
+      top: -4rem;
+      left: -8rem;
+      transform: rotate(6deg);
+      opacity: 0.16;
+    }
+
+    .note-art img {
+      width: min(36rem, 48vw);
+      top: -6rem;
+      right: -10rem;
+      transform: rotate(-5deg);
+      opacity: 0.15;
+    }
+
+    .hero::before,
+    .explore::before,
+    .note::before {
       content: "";
       position: absolute;
+      z-index: 0;
       inset: 0;
-      background: linear-gradient(180deg, transparent 0 42%, var(--color-bg) 78%, var(--color-bg) 100%);
-      opacity: 0.72;
+      pointer-events: none;
+      background: radial-gradient(circle at 78% 24%, rgba(255, 59, 0, 0.1), transparent 26rem);
     }
 
     .hero { position: relative; min-height: min(720px, calc(100vh - 74px)); display: flex; align-items: center; padding-block: clamp(5rem, 13vw, 10rem) clamp(4rem, 10vw, 8rem); }
@@ -106,37 +117,35 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       .ideas { grid-template-columns: 1fr; }
       .idea:last-child { grid-column: auto; }
 
-      .art-backdrop .art-horizontal {
+      .hero-art img {
         width: 48rem;
-        top: 8rem;
+        top: 2rem;
         right: -19rem;
-        opacity: 0.2;
+        opacity: 0.18;
       }
 
-      .art-backdrop .art-left {
-        width: 17rem;
-        top: 29rem;
-        left: -8rem;
-        opacity: 0.14;
-      }
-
-      .art-backdrop .art-right {
-        width: 18rem;
-        top: 70rem;
-        right: -8rem;
+      .explore-art img {
+        width: 19rem;
+        top: 1rem;
+        left: -7rem;
         opacity: 0.12;
+      }
+
+      .note-art img {
+        width: 22rem;
+        top: 1rem;
+        right: -8rem;
+        opacity: 0.11;
       }
     }
   </style>
 
   <div class="landing">
 
-    <div class="art-backdrop" aria-hidden="true">
-      <img class="art-horizontal" src={`${base}img3.png`} alt="" width="1008" height="662" />
-      <img class="art-left" src={`${base}img1.png`} alt="" width="394" height="712" />
-      <img class="art-right" src={`${base}img2.png`} alt="" width="439" height="712" />
-    </div>
     <section class="hero wrap">
+      <div class="section-art hero-art" aria-hidden="true">
+        <img src={`${base}img3.png`} alt="" width="1008" height="662" />
+      </div>
       <div class="hero-inner">
         <p class="eyebrow">A personal AI project</p>
         <h1>Built around <span class="accent">you.</span></h1>
@@ -171,6 +180,9 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
     </section>
 
     <section class="explore">
+      <div class="section-art explore-art" aria-hidden="true">
+        <img src={`${base}img1.png`} alt="" width="394" height="712" />
+      </div>
       <div class="wrap explore-grid">
         <div class="explore-intro">
           <p class="eyebrow">The direction</p>
@@ -201,6 +213,9 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
     </section>
 
     <section class="note wrap">
+      <div class="section-art note-art" aria-hidden="true">
+        <img src={`${base}img2.png`} alt="" width="439" height="712" />
+      </div>
       <div class="note-inner">
         <div>
           <p class="eyebrow">Early days</p>
