@@ -273,6 +273,15 @@ async def authorize(
                 else f"No active rank-1 grant for {cap.value} on {scope}."
             )
 
+    if (
+        granted
+        and cap == Capability.MEMORY_WRITE
+        and audit_metadata.get("message_role") not in (None, "user")
+        and effective_rank != TrustRank.OWNER
+    ):
+        granted = False
+        reason = "Only the owner can append non-user memory messages."
+
     audit_metadata["rank"] = int(effective_rank)
     audit_metadata["resource_scope"] = scope
     audit_metadata["delegated"] = principal.is_delegated
@@ -466,6 +475,7 @@ async def authorize_memory_write(
     *,
     conversation_id: str | None = None,
     person_id: str | None = None,
+    message_role: str | None = None,
     action: str = "memory.write",
 ) -> AuthorizationResult:
     if conversation_id is not None:
@@ -474,6 +484,7 @@ async def authorize_memory_write(
         scope = f"person:{person_id}"
     else:
         raise ValueError("Memory write authorization needs a conversation or person scope.")
+    metadata = {"message_role": message_role} if message_role is not None else None
     return await authorize(
         session,
         principal,
@@ -481,6 +492,7 @@ async def authorize_memory_write(
         resource=scope,
         resource_scope=scope,
         action=action,
+        metadata=metadata,
     )
 
 

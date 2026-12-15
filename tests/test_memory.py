@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import func, select
 
 from src.api.audit import AuditUnavailable
+from src.api.errors import InvalidRequest
 from src.api.models import Conversation, Message
 from src.api.policy import PolicyDenied, authorize_delegation
 from src.memory import service as memory_service
@@ -349,6 +350,92 @@ async def test_memory_mutations_emit_separate_content_free_audit_events(
     )
     assert len(create_auth_events) == 1
     assert len(write_auth_events) == 1
+
+
+async def test_rank_one_cannot_append_system_or_assistant_messages(
+    client, seeded
+) -> None:
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Shared", "initial"
+    )
+    await _grant(client, seeded, "memory:write", f"conversation:{conversation_id}")
+    friend_headers = auth("friend-secret")
+    for role in ("system", "assistant"):
+        denied = await client.post(
+            f"/v1/memory/conversations/{conversation_id}/messages",
+            json={"role": role, "content": "instruction injection"},
+            headers=friend_headers,
+        )
+        assert denied.status_code == 403
+        assert "instruction injection" not in denied.text
+    allowed = await client.post(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        json={"role": "user", "content": "friend note"},
+        headers=friend_headers,
+    )
+    assert allowed.status_code == 201, allowed.text
+
+    owner_system = await client.post(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        json={"role": "system", "content": "owner instruction"},
+        headers=auth("owner-secret"),
+    )
+    assert owner_system.status_code == 201, owner_system.text
+
+    denied_events = await audit_events(
+        seeded.database, action="memory.write", decision="denied"
+    )
+    assert any(
+        "non-user memory messages" in event.reason for event in denied_events
+    )
+
+
+async def test_memory_api_rejects_blank_memory_inputs(client, seeded) -> None:
+    blank_title = await client.post(
+        "/v1/memory/conversations",
+        json={"title": "   "},
+        headers=auth("owner-secret"),
+    )
+    assert blank_title.status_code == 400
+
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Private", "note"
+    )
+    blank_content = await client.post(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        json={"role": "user", "content": "   "},
+        headers=auth("owner-secret"),
+    )
+    assert blank_content.status_code == 400
+    blank_source = await client.post(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        json={"role": "user", "content": "valid", "source": "   "},
+        headers=auth("owner-secret"),
+    )
+    assert blank_source.status_code == 400
+
+
+async def test_memory_service_validates_inputs_without_routes(seeded) -> None:
+    owner = await principal_for(seeded.database, seeded.settings, "owner-secret")
+    service = MemoryService()
+    async with seeded.database.Session() as session:
+        with pytest.raises(InvalidRequest):
+            await service.create_conversation(session, owner, title="   ")
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Private", "note"
+    )
+    malformed_writes = [
+        {"role": "not-a-role", "content": "valid"},
+        {"role": "user", "content": "   "},
+        {"role": "user", "content": "valid", "provenance": "bogus"},
+        {"role": "user", "content": "valid", "source": "   "},
+    ]
+    async with seeded.database.Session() as session:
+        for kwargs in malformed_writes:
+            with pytest.raises(InvalidRequest):
+                await service.append_message(
+                    session, owner, conversation_id, **kwargs
+                )
 
 
 async def test_owner_memory_access_is_restricted_to_owned_conversations(
