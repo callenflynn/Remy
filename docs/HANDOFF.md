@@ -2,7 +2,9 @@
 
 ## Current phase
 
-Phase 1 is complete: the full, unmodified Hermes baseline is vendored and smoke-tested. No Hermes source has been removed or modified. The next phase may remove one candidate group at a time, with the same checks repeated after each group.
+Phase 1 is complete: the full Hermes baseline was vendored and smoke-tested. The stripping phase is also complete: clearly removable UI, test, evaluation, contributor, packaging, CI, and desktop-QA groups were removed one candidate at a time with regression checks after each removal. The current phase is Remy-specific identity, authorization, audit, profile, and memory-boundary implementation.
+
+All paths in this handoff are relative to the repository root. Commands should be run from the repository root; no machine-specific checkout path is required.
 
 ## Baseline contents
 
@@ -115,11 +117,11 @@ The post-removal checks all passed. `python3 -m compileall -q src/core` passed, 
 
 The clearly removable UI, test, evaluation, contributor, packaging, CI, and desktop-QA groups have been removed one candidate at a time and committed separately. The remaining Hermes tree is intentionally runtime-sensitive or needed by lazy runtime commands, including `agent`, `gateway`, `tools`, `persistence`, `plugins`, `skills`, `cron`, `providers`, `terminal_backends`, `speech`, `pm`, `hermes_platform`, `hermes_secret_port`, `tui_gateway`, `bots`, and selected `scripts/bundles`, `scripts/releases`, and installer/update modules. The next phase may begin Remy-specific branding and trust-rank enforcement in the separate root `src/` structure.
 
-## Next stripping procedure
+## Historical stripping procedure
 
 Before removing any group, inspect its imports and tests. Remove only one candidate group at a time, beginning with clearly removable UI or documentation groups such as `apps/`, `web/`, `ui-tui/`, or an upstream `website/` directory, while preserving Remy's separate `website/` landing page. Keep `pm/`, `hermes_platform/`, `hermes_secret_port/`, `speech/`, `tui_gateway/`, and `bots/` until import and startup evidence proves they are unnecessary.
 
-After every candidate removal, rerun the compile/import checks, start the gateway in a fresh temporary home, probe authenticated `/health`, and issue one authenticated `/v1/chat/completions` request. Record the removed path, test result, and any honest provider failure in this file. Do not begin Remy branding, one-profile changes, or trust-rank enforcement until the stripping phase is complete.
+After every candidate removal, the compile/import checks, gateway startup, authenticated `/health`, and authenticated `/v1/chat/completions` request were rerun. Each removed path, test result, and honest provider failure is recorded above. Remy-specific implementation is now permitted because the stripping phase is complete.
 
 ## User-owned files intentionally left alone
 
