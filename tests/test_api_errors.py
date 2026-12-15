@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.api.db import get_session
@@ -158,3 +159,32 @@ async def test_identity_and_unexpected_error_handlers_return_safe_json() -> None
     assert json.loads(body) == {"detail": "An internal error occurred."}
     for leaked in ("super-secret", "sqlite", "RuntimeError", "Traceback"):
         assert leaked not in body
+
+
+async def test_unexpected_route_exception_returns_redacted_500(client, seeded) -> None:
+    path = "/__test_unexpected_error__"
+
+    async def boom() -> None:
+        raise RuntimeError("password=super-secret /tmp/private.db SELECT * FROM secrets")
+
+    app.add_api_route(path, boom, methods=["GET"])
+    try:
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url="http://test") as raw_client:
+            response = await raw_client.get(path)
+        assert response.status_code == 500
+        assert response.json() == {"detail": "An internal error occurred."}
+        for leaked in (
+            "super-secret",
+            "/tmp/private.db",
+            "SELECT",
+            "RuntimeError",
+            "Traceback",
+        ):
+            assert leaked not in response.text
+    finally:
+        app.router.routes = [
+            route
+            for route in app.router.routes
+            if getattr(route, "path", None) != path
+        ]
