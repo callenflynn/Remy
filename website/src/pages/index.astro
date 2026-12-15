@@ -5,127 +5,104 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 ---
 
 <SiteLayout
-  title="Remy: open-source AI models"
-  description="Remy is a series of lightweight open-source AI models. Remy Harness is the harness that runs them. The current model is Remy-mini-01."
+  title="A personal AI with context"
+  description="Remy is an early-stage personal AI project exploring fast conversations, durable memory, and useful automation."
   page="home"
 >
   <style>
-    .hero {
-      padding-block: clamp(3rem, 7vw, 6rem) clamp(2.5rem, 5vw, 4rem);
-    }
-    .hero h1 {
-      max-width: 20ch;
-    }
-    .hero h1 .accent {
-      color: var(--color-accent);
-    }
-    .hero .lede {
-      font-size: 1.2rem;
-      color: var(--color-text);
-      max-width: 42ch;
-      margin-top: 1.5rem;
-    }
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.8rem;
-      margin-top: 1.75rem;
-    }
-    .pipeline {
-      border-block: 1px solid var(--color-border);
-      background: var(--color-bg-elevated);
-    }
-    .pipeline ol {
-      list-style: none;
-      margin: 0;
-      padding: 1.75rem 0;
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 1.5rem;
-    }
-    .pipeline li {
-      font-size: 0.95rem;
-      color: var(--color-text-secondary);
-      padding-left: 1rem;
-      border-left: 2px solid var(--color-border-strong);
-    }
-    .pipeline li b {
-      display: block;
-      color: var(--color-text);
-      font-size: 1rem;
-      margin-bottom: 0.25rem;
-    }
-    .pipeline li.hot {
-      border-left-color: var(--color-accent);
-    }
-    .pipeline .tick {
-      font-family: var(--font-mono);
-      font-size: 0.75rem;
-      color: var(--color-accent);
-      display: block;
-      margin-bottom: 0.35rem;
-    }
-    .close {
-      border-top: 1px solid var(--color-border);
-      padding-bottom: var(--section-gap);
-    }
-    .close h2 {
-      max-width: 14ch;
-    }
-    @media (max-width: 900px) {
-      .pipeline ol {
-        grid-template-columns: 1fr;
-      }
+    .landing { overflow: hidden; }
+    .hero { position: relative; min-height: min(720px, calc(100vh - 74px)); display: flex; align-items: center; padding-block: clamp(5rem, 13vw, 10rem) clamp(4rem, 10vw, 8rem); }
+    .hero::after { content: ""; position: absolute; width: min(52vw, 700px); aspect-ratio: 1; right: -18vw; top: 10%; border: 1px solid rgba(255, 59, 0, 0.28); border-radius: 50%; box-shadow: 0 0 0 70px rgba(255, 59, 0, 0.035), 0 0 0 140px rgba(255, 59, 0, 0.025); pointer-events: none; }
+    .hero-inner { position: relative; z-index: 1; width: 100%; }
+    .hero h1 { max-width: 10ch; font-size: clamp(4rem, 11vw, 9rem); line-height: 0.87; letter-spacing: -0.055em; }
+    .hero h1 .accent { color: var(--color-accent); }
+    .lede { max-width: 42rem; margin-top: 2rem; font-size: clamp(1.15rem, 2vw, 1.45rem); line-height: 1.45; color: var(--color-text); }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
+    .status { display: inline-flex; align-items: center; gap: 0.6rem; margin-top: 3.5rem; font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.11em; text-transform: uppercase; color: var(--color-text-muted); }
+    .status::before { content: ""; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 5px var(--color-accent-soft); }
+    .explore { border-block: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+    .explore-grid { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: clamp(2rem, 8vw, 8rem); padding-block: clamp(3rem, 7vw, 6rem); }
+    .explore h2 { max-width: 9ch; font-size: clamp(2.4rem, 5vw, 4.5rem); }
+    .explore-intro p { max-width: 34ch; }
+    .ideas { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; border: 1px solid var(--color-border); background: var(--color-border); }
+    .idea { min-height: 11rem; padding: 1.4rem; background: var(--color-bg); }
+    .idea:last-child { grid-column: span 2; }
+    .idea-number { display: block; margin-bottom: 2.5rem; font-family: var(--font-mono); font-size: 0.72rem; color: var(--color-accent); }
+    .idea h3 { margin-bottom: 0.5rem; }
+    .idea p { margin: 0; font-size: 0.95rem; }
+    .note { padding-block: clamp(4rem, 9vw, 8rem); }
+    .note-inner { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: clamp(2rem, 8vw, 8rem); align-items: start; }
+    .note h2 { max-width: 12ch; }
+    .note-copy { max-width: 40rem; font-size: clamp(1.15rem, 2vw, 1.35rem); color: var(--color-text); }
+    .note-copy small { display: block; margin-top: 1.5rem; font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.6; color: var(--color-text-muted); }
+    @media (max-width: 760px) {
+      .hero { min-height: auto; }
+      .hero::after { width: 80vw; right: -42vw; top: 35%; }
+      .explore-grid, .note-inner { grid-template-columns: 1fr; gap: 2.5rem; }
+      .ideas { grid-template-columns: 1fr; }
+      .idea:last-child { grid-column: auto; }
     }
   </style>
 
-  <!-- HERO -->
-  <div class="wrap hero">
-    <p class="eyebrow">Open-source AI models</p>
-    <h1>Small models. <span class="accent">Open</span> harness.</h1>
-    <p class="lede">
-      Remy is a series of lightweight open-source AI models. Remy Harness is
-      the harness that runs them. The current model is Remy-mini-01.
-    </p>
-    <div class="actions">
-      <a class="btn btn-primary" href="https://github.com/callenflynn/Remy">GitHub repository</a>
-      <a class="btn btn-ghost" href={`${base}docs/`}>Read the docs</a>
-    </div>
+  <div class="landing">
+    <section class="hero wrap">
+      <div class="hero-inner">
+        <p class="eyebrow">A personal AI project</p>
+        <h1>Built around <span class="accent">you.</span></h1>
+        <p class="lede">
+          Remy is an early-stage attempt at an AI that can keep useful context,
+          handle real tasks, and stay grounded in the people and preferences that matter.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/callenflynn/Remy">View the repository</a>
+          <a class="btn btn-ghost" href={`${base}docs/`}>Read the docs</a>
+        </div>
+        <p class="status">Currently being rebuilt from scratch</p>
+      </div>
+    </section>
+
+    <section class="explore">
+      <div class="wrap explore-grid">
+        <div class="explore-intro">
+          <p class="eyebrow">The direction</p>
+          <h2>Small surface. Deep context.</h2>
+          <p>
+            The first version is intentionally narrow: one clear conversation,
+            backed by memory that can grow with the relationship.
+          </p>
+        </div>
+        <div class="ideas" aria-label="Areas being explored">
+          <article class="idea">
+            <span class="idea-number">01 / CONVERSATION</span>
+            <h3>Clean, fast chat</h3>
+            <p>Multiple sessions, active response detail, and a calm interface.</p>
+          </article>
+          <article class="idea">
+            <span class="idea-number">02 / MEMORY</span>
+            <h3>Structured context</h3>
+            <p>Personal details and relationships organized for quick, relevant recall.</p>
+          </article>
+          <article class="idea">
+            <span class="idea-number">03 / AGENCY</span>
+            <h3>Useful follow-through</h3>
+            <p>Connectors, scheduled tasks, and controlled computer work as the project matures.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="note wrap">
+      <div class="note-inner">
+        <div>
+          <p class="eyebrow">Early days</p>
+          <h2>There is more to figure out.</h2>
+        </div>
+        <p class="note-copy">
+          Remy is still taking shape. The architecture, interface, and scope will
+          change as the work moves from ideas into something people can use.
+          <small>Follow along in the repository for the most current version.</small>
+        </p>
+      </div>
+    </section>
   </div>
-
-  <!-- FAMILY -->
-  <div class="pipeline">
-    <div class="wrap">
-      <ol>
-        <li class="hot"><span class="tick">01</span><b>Remy</b>A series of lightweight, open-source models.</li>
-        <li><span class="tick">02</span><b>Remy Harness</b>The harness that runs Remy models and manages their tools and sessions.</li>
-        <li><span class="tick">03</span><b>Remy-mini-01</b>The current Remy model, and the default for the harness.</li>
-      </ol>
-    </div>
-  </div>
-
-  <!-- CURRENT MODEL -->
-  <section class="block wrap">
-    <p class="eyebrow">Current model</p>
-    <h2>Remy-mini-01</h2>
-    <p style="max-width: 62ch;">
-      Remy-mini-01 is the first release in the Remy series. It is lightweight
-      and open source, and it runs through Remy Harness.
-    </p>
-  </section>
-
-  <hr class="rule" />
-
-  <!-- CLOSE -->
-  <section class="block wrap close">
-    <p class="eyebrow">Open source (MIT)</p>
-    <h2>Read the code. Run the models.</h2>
-    <p>
-      Remy and Remy Harness are open source. Start with the repository and the docs.
-    </p>
-    <div class="actions">
-      <a class="btn btn-primary" href="https://github.com/callenflynn/Remy">GitHub repository</a>
-      <a class="btn btn-ghost" href="https://github.com/callenflynn/Remy/issues">Issue tracker</a>
-    </div>
-  </section>
 </SiteLayout>
