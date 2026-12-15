@@ -11,6 +11,69 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 >
   <style>
     .landing { overflow: hidden; }
+
+    .landing {
+      position: relative;
+      isolation: isolate;
+    }
+
+    .art-backdrop {
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .art-backdrop::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 78% 12%, rgba(255, 59, 0, 0.14), transparent 27rem),
+        radial-gradient(circle at 12% 57%, rgba(255, 59, 0, 0.08), transparent 24rem);
+    }
+
+    .art-backdrop img {
+      position: absolute;
+      display: block;
+      max-width: none;
+      filter: sepia(1) saturate(7) hue-rotate(328deg) brightness(0.72) contrast(1.22);
+      mix-blend-mode: screen;
+      opacity: 0.28;
+    }
+
+    .art-backdrop .art-horizontal {
+      width: min(76rem, 84vw);
+      top: 5rem;
+      right: -15rem;
+      transform: rotate(-3deg);
+    }
+
+    .art-backdrop .art-left {
+      width: min(24rem, 32vw);
+      top: 18rem;
+      left: -8rem;
+      opacity: 0.2;
+      transform: rotate(5deg);
+    }
+
+    .art-backdrop .art-right {
+      width: min(25rem, 34vw);
+      top: 62rem;
+      right: -7rem;
+      opacity: 0.18;
+      transform: rotate(-6deg);
+    }
+
+    .art-backdrop::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, transparent 0 42%, var(--color-bg) 78%, var(--color-bg) 100%);
+      opacity: 0.72;
+    }
+
     .hero { position: relative; min-height: min(720px, calc(100vh - 74px)); display: flex; align-items: center; padding-block: clamp(5rem, 13vw, 10rem) clamp(4rem, 10vw, 8rem); }
     .hero::after { content: ""; position: absolute; width: min(52vw, 700px); aspect-ratio: 1; right: -18vw; top: 10%; border: 1px solid rgba(255, 59, 0, 0.28); border-radius: 50%; box-shadow: 0 0 0 70px rgba(255, 59, 0, 0.035), 0 0 0 140px rgba(255, 59, 0, 0.025); pointer-events: none; }
     .hero-inner { position: relative; z-index: 1; width: 100%; }
@@ -20,7 +83,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
     .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
     .status { display: inline-flex; align-items: center; gap: 0.6rem; margin-top: 3.5rem; font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.11em; text-transform: uppercase; color: var(--color-text-muted); }
     .status::before { content: ""; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 5px var(--color-accent-soft); }
-    .explore { border-block: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+    .explore { border-block: 1px solid var(--color-border); background: rgba(18, 19, 22, 0.84); }
     .explore-grid { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: clamp(2rem, 8vw, 8rem); padding-block: clamp(3rem, 7vw, 6rem); }
     .explore h2 { max-width: 9ch; font-size: clamp(2.4rem, 5vw, 4.5rem); }
     .explore-intro p { max-width: 34ch; }
@@ -36,98 +99,6 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
     .note-copy { max-width: 40rem; font-size: clamp(1.15rem, 2vw, 1.35rem); color: var(--color-text); }
     .note-copy small { display: block; margin-top: 1.5rem; font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.6; color: var(--color-text-muted); }
 
-    .art-section {
-      position: relative;
-      padding-block: 0 clamp(4rem, 9vw, 8rem);
-    }
-
-    .art-section::before {
-      content: "ARCHIVE / 001";
-      position: absolute;
-      right: var(--gutter);
-      top: 0.75rem;
-      font-family: var(--font-mono);
-      font-size: 0.68rem;
-      letter-spacing: 0.12em;
-      color: var(--color-text-muted);
-    }
-
-    .art-grid {
-      display: grid;
-      grid-template-columns: 1.32fr 0.68fr;
-      gap: 1rem;
-      align-items: stretch;
-    }
-
-    .art-panel {
-      position: relative;
-      overflow: hidden;
-      margin: 0;
-      min-height: 24rem;
-      border: 1px solid var(--color-border-strong);
-      background: var(--color-bg-code);
-    }
-
-    .art-panel::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      border: 1px solid rgba(255, 59, 0, 0.36);
-      transform: translate(0.55rem, 0.55rem);
-      pointer-events: none;
-    }
-
-    .art-panel img {
-      display: block;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      filter: sepia(1) saturate(7) hue-rotate(328deg) brightness(0.86) contrast(1.18);
-    }
-
-    .art-wide {
-      min-height: clamp(19rem, 42vw, 34rem);
-    }
-
-    .art-wide img {
-      object-position: center 42%;
-    }
-
-    .art-pair {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 1rem;
-    }
-
-    .art-pair .art-panel {
-      min-height: clamp(19rem, 42vw, 34rem);
-    }
-
-    .art-pair img {
-      object-position: center;
-    }
-
-    .art-caption {
-      position: absolute;
-      z-index: 1;
-      left: 1rem;
-      right: 1rem;
-      bottom: 1rem;
-      display: flex;
-      justify-content: space-between;
-      gap: 1rem;
-      color: var(--color-text);
-      font-family: var(--font-mono);
-      font-size: 0.68rem;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      text-shadow: 0 1px 12px #000;
-    }
-
-    .art-caption span:last-child {
-      color: var(--color-accent);
-    }
-
     @media (max-width: 760px) {
       .hero { min-height: auto; }
       .hero::after { width: 80vw; right: -42vw; top: 35%; }
@@ -135,22 +106,36 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       .ideas { grid-template-columns: 1fr; }
       .idea:last-child { grid-column: auto; }
 
-      .art-section::before {
-        right: var(--gutter);
+      .art-backdrop .art-horizontal {
+        width: 48rem;
+        top: 8rem;
+        right: -19rem;
+        opacity: 0.2;
       }
 
-      .art-grid {
-        grid-template-columns: 1fr;
+      .art-backdrop .art-left {
+        width: 17rem;
+        top: 29rem;
+        left: -8rem;
+        opacity: 0.14;
       }
 
-      .art-wide,
-      .art-pair .art-panel {
-        min-height: 22rem;
+      .art-backdrop .art-right {
+        width: 18rem;
+        top: 70rem;
+        right: -8rem;
+        opacity: 0.12;
       }
     }
   </style>
 
   <div class="landing">
+
+    <div class="art-backdrop" aria-hidden="true">
+      <img class="art-horizontal" src={`${base}img3.png`} alt="" width="1008" height="662" />
+      <img class="art-left" src={`${base}img1.png`} alt="" width="394" height="712" />
+      <img class="art-right" src={`${base}img2.png`} alt="" width="439" height="712" />
+    </div>
     <section class="hero wrap">
       <div class="hero-inner">
         <p class="eyebrow">A personal AI project</p>
