@@ -104,10 +104,15 @@ async def _load_conversation_share_access(
 ) -> str | None:
     try:
         result = await session.execute(
-            select(ConversationShare.access_level).where(
+            select(ConversationShare.access_level)
+            .join(Person, ConversationShare.created_by_person_id == Person.id)
+            .where(
                 ConversationShare.conversation_id == conversation_id,
                 ConversationShare.shared_with_person_id == person_id,
                 ConversationShare.revoked_at.is_(None),
+                Person.is_active.is_(True),
+                Person.revoked_at.is_(None),
+                Person.trust_rank != int(TrustRank.PUBLIC),
             )
         )
         return result.scalar_one_or_none()
@@ -126,9 +131,14 @@ async def _load_owner_access_conversation_ids(
             select(Conversation.id).where(Conversation.owner_person_id == person_id)
         )
         shared = await session.execute(
-            select(ConversationShare.conversation_id).where(
+            select(ConversationShare.conversation_id)
+            .join(Person, ConversationShare.created_by_person_id == Person.id)
+            .where(
                 ConversationShare.shared_with_person_id == person_id,
                 ConversationShare.revoked_at.is_(None),
+                Person.is_active.is_(True),
+                Person.revoked_at.is_(None),
+                Person.trust_rank != int(TrustRank.PUBLIC),
             )
         )
         return sorted(set(owned.scalars()) | set(shared.scalars()))
@@ -168,6 +178,13 @@ async def _load_grants_or_deny(
         ) from exc
 
 
+async def _rollback_quietly(session: AsyncSession) -> None:
+    try:
+        await session.rollback()
+    except Exception:  # noqa: BLE001 - rollback failure must not hide fail-closed error
+        return
+
+
 async def _audit_decision(
     session: AsyncSession,
     principal: Principal,
@@ -189,6 +206,7 @@ async def _audit_decision(
             metadata=metadata,
         )
     except AuditUnavailable as exc:
+        await _rollback_quietly(session)
         raise PolicyUnavailable(str(exc)) from exc
 
 
@@ -389,6 +407,7 @@ async def authorize(
             try:
                 approved = await approval.approve(request)
             except Exception as exc:  # noqa: BLE001 - approval failure fails closed
+                await _rollback_quietly(session)
                 granted = False
                 unavailable_message = "Approval service is unavailable; the action was denied."
                 reason = unavailable_message
@@ -637,14 +656,30 @@ async def authorize_terminal_use(
     approval_required: bool = True,
     command_hash: str | None = None,
 ) -> AuthorizationResult:
+    resource = f"terminal:{target}"
+    if approval_required and (not command_hash or not command_hash.strip()):
+        reason = "An exact command hash is required for terminal approval."
+        await _audit_decision(
+            session,
+            principal,
+            action="terminal.execute",
+            decision="denied",
+            resource=resource,
+            reason=reason,
+            metadata={
+                "capability": Capability.TERMINAL.value,
+                "subject_id": principal.subject_id,
+            },
+        )
+        raise PolicyDenied(reason, capability=Capability.TERMINAL, resource=resource)
     parameters: dict[str, Any] = {"target": target}
-    if command_hash:
+    if command_hash is not None:
         parameters["command_hash"] = command_hash
     return await authorize(
         session,
         principal,
         Capability.TERMINAL,
-        resource=f"terminal:{target}",
+        resource=resource,
         action="terminal.execute",
         approval_required=approval_required,
         approval=approval,
@@ -745,14 +780,34 @@ async def authorize_external_message(
     content_hash: str | None = None,
     approval: ApprovalService | None = None,
 ) -> AuthorizationResult:
-    parameters: dict[str, Any] = {"channel": channel, "recipient": recipient}
-    if content_hash:
-        parameters["content_hash"] = content_hash
+    resource = f"message:{channel}:{recipient}"
+    if not content_hash or not content_hash.strip():
+        reason = "An exact content hash is required for external-message approval."
+        await _audit_decision(
+            session,
+            principal,
+            action="external_message.send",
+            decision="denied",
+            resource=resource,
+            reason=reason,
+            metadata={
+                "capability": Capability.EXTERNAL_MESSAGE.value,
+                "subject_id": principal.subject_id,
+            },
+        )
+        raise PolicyDenied(
+            reason, capability=Capability.EXTERNAL_MESSAGE, resource=resource
+        )
+    parameters: dict[str, Any] = {
+        "channel": channel,
+        "recipient": recipient,
+        "content_hash": content_hash,
+    }
     return await authorize(
         session,
         principal,
         Capability.EXTERNAL_MESSAGE,
-        resource=f"message:{channel}:{recipient}",
+        resource=resource,
         action="external_message.send",
         approval_required=True,
         approval=approval,

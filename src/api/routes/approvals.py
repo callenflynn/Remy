@@ -34,11 +34,29 @@ def approval_payload(approval: Approval) -> ApprovalOut:
         status=approval.status,
         created_at=approval.created_at,
         expires_at=approval.expires_at,
+        expired_at=approval.expired_at,
         decided_at=approval.decided_at,
         decided_by_person_id=approval.decided_by_person_id,
         decision_reason=approval.decision_reason,
         consumed_at=approval.consumed_at,
     )
+
+
+def _require_exact_value(value: str | None, label: str) -> str:
+    if value is None or not value.strip():
+        raise InvalidRequest(f"A {label} is required.")
+    if value != value.strip():
+        raise InvalidRequest(f"The {label} must not have leading or trailing spaces.")
+    if len(value) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise InvalidRequest(f"The {label} is invalid.")
+    return value
+
+
+def _require_exact_hash(value: str | None, label: str) -> str:
+    clean = _require_exact_value(value, label)
+    if len(clean) > 128 or any(char.isspace() for char in clean):
+        raise InvalidRequest(f"The {label} is invalid.")
+    return clean
 
 
 @router.post("/approvals", response_model=ApprovalOut, status_code=201)
@@ -114,16 +132,16 @@ async def authorize_action(
 ) -> ActionAuthorizedOut:
     approval_service = PersistentApprovalService(session, principal.person_id)
     if payload.kind == "terminal":
-        if not payload.target or not payload.target.strip():
-            raise InvalidRequest("A terminal target is required.")
-        target = payload.target.strip()
-        command_hash = payload.command_hash.strip() if payload.command_hash else None
+        target = _require_exact_value(payload.target, "terminal target")
+        command_hash = _require_exact_hash(
+            payload.command_hash, "terminal command hash"
+        )
         await authorize_terminal_use(
             session,
             principal,
             target,
             approval=approval_service,
-            command_hash=command_hash or None,
+            command_hash=command_hash,
         )
         return ActionAuthorizedOut(
             authorized=True,
@@ -131,19 +149,17 @@ async def authorize_action(
             resource=f"terminal:{target}",
         )
 
-    if not payload.channel or not payload.channel.strip():
-        raise InvalidRequest("An external-message channel is required.")
-    if not payload.recipient or not payload.recipient.strip():
-        raise InvalidRequest("An external-message recipient is required.")
-    channel = payload.channel.strip()
-    recipient = payload.recipient.strip()
-    content_hash = payload.content_hash.strip() if payload.content_hash else None
+    channel = _require_exact_value(payload.channel, "external-message channel")
+    recipient = _require_exact_value(payload.recipient, "external-message recipient")
+    content_hash = _require_exact_hash(
+        payload.content_hash, "external-message content hash"
+    )
     await authorize_external_message(
         session,
         principal,
         channel=channel,
         recipient=recipient,
-        content_hash=content_hash or None,
+        content_hash=content_hash,
         approval=approval_service,
     )
     return ActionAuthorizedOut(
