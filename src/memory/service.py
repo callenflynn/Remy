@@ -3,7 +3,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.audit import AuditUnavailable, add_audit_event
-from src.api.errors import ResourceNotFound
+from src.api.errors import InvalidRequest, ResourceNotFound
 from src.api.models import Conversation, Message, new_id, utc_now
 from src.api.policy import (
     PolicyUnavailable,
@@ -20,6 +20,10 @@ class MemoryUnavailable(RuntimeError):
 
 class MemoryNotFound(ResourceNotFound):
     pass
+
+
+VALID_MEMORY_ROLES = frozenset({"user", "assistant", "system"})
+VALID_PROVENANCE = frozenset({"stated", "inferred", "disputed", "imported"})
 
 
 class MemoryService:
@@ -66,12 +70,18 @@ class MemoryService:
             person_id=principal.person_id,
             action="memory.create",
         )
+        clean_title = title.strip() if isinstance(title, str) else ""
+        if not clean_title or len(clean_title) > 200:
+            raise InvalidRequest(
+                "Conversation title must be between 1 and 200 characters."
+            )
+        now = utc_now()
         conversation = Conversation(
             id=new_id(),
             owner_person_id=principal.person_id,
-            title=title.strip() or "New conversation",
-            created_at=utc_now(),
-            updated_at=utc_now(),
+            title=clean_title,
+            created_at=now,
+            updated_at=now,
         )
         try:
             session.add(conversation)
@@ -110,22 +120,43 @@ class MemoryService:
         provenance: str = "stated",
         source: str = "chat",
     ) -> Message:
+        normalized_role = (
+            role if isinstance(role, str) and role in VALID_MEMORY_ROLES else None
+        )
         await authorize_memory_write(
             session,
             principal,
             conversation_id=conversation_id,
+            message_role=normalized_role,
             action="memory.write",
         )
+        if normalized_role is None:
+            raise InvalidRequest("Memory message role is invalid.")
+        if (
+            not isinstance(content, str)
+            or not content.strip()
+            or len(content) > 100_000
+        ):
+            raise InvalidRequest(
+                "Memory message content must be between 1 and 100000 characters."
+            )
+        if not isinstance(provenance, str) or provenance not in VALID_PROVENANCE:
+            raise InvalidRequest("Memory provenance is invalid.")
+        clean_source = source.strip() if isinstance(source, str) else ""
+        if not clean_source or len(clean_source) > 64:
+            raise InvalidRequest(
+                "Memory source must be between 1 and 64 characters."
+            )
         await self._load_conversation(session, conversation_id)
         now = utc_now()
         message = Message(
             id=new_id(),
             conversation_id=conversation_id,
             actor_person_id=principal.person_id,
-            role=role,
+            role=normalized_role,
             content=content,
             provenance=provenance,
-            source=source,
+            source=clean_source,
             observed_at=now,
             created_at=now,
         )
