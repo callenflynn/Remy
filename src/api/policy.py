@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.audit import AuditUnavailable, record_audit
-from src.api.models import Conversation, Person, TrustGrant
+from src.api.models import Conversation, ConversationShare, Message, Person, TrustGrant
 from src.api.security import (
     OWNER_ONLY_CAPABILITIES,
     Capability,
@@ -99,14 +99,67 @@ async def _load_conversation_owner(
         ) from exc
 
 
-async def _load_owned_conversation_ids(
+async def _load_conversation_share_access(
+    session: AsyncSession, conversation_id: str, person_id: str
+) -> str | None:
+    try:
+        result = await session.execute(
+            select(ConversationShare.access_level)
+            .join(Person, ConversationShare.created_by_person_id == Person.id)
+            .where(
+                ConversationShare.conversation_id == conversation_id,
+                ConversationShare.shared_with_person_id == person_id,
+                ConversationShare.revoked_at.is_(None),
+                Person.is_active.is_(True),
+                Person.revoked_at.is_(None),
+                Person.trust_rank != int(TrustRank.PUBLIC),
+            )
+        )
+        return result.scalar_one_or_none()
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise PolicyUnavailable(
+            "Conversation-share storage is unavailable; the action was denied."
+        ) from exc
+
+
+async def _load_owner_access_conversation_ids(
     session: AsyncSession, person_id: str
 ) -> list[str]:
     try:
-        result = await session.execute(
+        owned = await session.execute(
             select(Conversation.id).where(Conversation.owner_person_id == person_id)
         )
-        return list(result.scalars())
+        shared = await session.execute(
+            select(ConversationShare.conversation_id)
+            .join(Person, ConversationShare.created_by_person_id == Person.id)
+            .where(
+                ConversationShare.shared_with_person_id == person_id,
+                ConversationShare.revoked_at.is_(None),
+                Person.is_active.is_(True),
+                Person.revoked_at.is_(None),
+                Person.trust_rank != int(TrustRank.PUBLIC),
+            )
+        )
+        return sorted(set(owned.scalars()) | set(shared.scalars()))
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise PolicyUnavailable(
+            "Memory ownership storage is unavailable; the action was denied."
+        ) from exc
+
+
+async def _load_message_actor(
+    session: AsyncSession, conversation_id: str, message_id: str
+) -> str | None:
+    try:
+        result = await session.execute(
+            select(Message.actor_person_id).where(
+                Message.id == message_id,
+                Message.conversation_id == conversation_id,
+            )
+        )
+        return result.scalar_one_or_none()
     except SQLAlchemyError as exc:
         await session.rollback()
         raise PolicyUnavailable(
@@ -123,6 +176,13 @@ async def _load_grants_or_deny(
         raise PolicyUnavailable(
             "Grant and revocation storage is unavailable; the action was denied."
         ) from exc
+
+
+async def _rollback_quietly(session: AsyncSession) -> None:
+    try:
+        await session.rollback()
+    except Exception:  # noqa: BLE001 - rollback failure must not hide fail-closed error
+        return
 
 
 async def _audit_decision(
@@ -146,6 +206,7 @@ async def _audit_decision(
             metadata=metadata,
         )
     except AuditUnavailable as exc:
+        await _rollback_quietly(session)
         raise PolicyUnavailable(str(exc)) from exc
 
 
@@ -243,10 +304,27 @@ async def authorize(
                 session, conversation_id
             )
             if conversation_owner is not None and conversation_owner != person.id:
-                granted = False
-                reason = (
-                    "Owner memory access is restricted to conversations owned by the owner."
+                share_access = await _load_conversation_share_access(
+                    session, conversation_id, person.id
                 )
+                if cap == Capability.MEMORY_WRITE:
+                    shared = share_access == "write"
+                    denial = (
+                        "Owner memory write access requires an explicit write share."
+                    )
+                else:
+                    shared = share_access in {"read", "write"}
+                    denial = (
+                        "Owner memory access is restricted to conversations owned by "
+                        "or explicitly shared with the owner."
+                    )
+                if not shared:
+                    granted = False
+                    reason = denial
+                else:
+                    reason = (
+                        f"Owner is authorized by an explicit conversation share for {cap.value}."
+                    )
             else:
                 reason = f"Owner is authorized for {cap.value}."
         else:
@@ -282,6 +360,33 @@ async def authorize(
         granted = False
         reason = "Only the owner can append non-user memory messages."
 
+    if (
+        granted
+        and cap == Capability.MEMORY_WRITE
+        and audit_metadata.get("require_conversation_owner")
+        and scope.startswith("conversation:")
+    ):
+        conversation_id = scope.removeprefix("conversation:")
+        conversation_owner = await _load_conversation_owner(session, conversation_id)
+        if conversation_owner is not None and conversation_owner != person.id:
+            granted = False
+            reason = "Only the conversation owner can perform this memory action."
+
+    if (
+        granted
+        and cap == Capability.MEMORY_WRITE
+        and audit_metadata.get("memory_message_id")
+        and effective_rank != TrustRank.OWNER
+        and scope.startswith("conversation:")
+    ):
+        conversation_id = scope.removeprefix("conversation:")
+        message_actor = await _load_message_actor(
+            session, conversation_id, str(audit_metadata["memory_message_id"])
+        )
+        if message_actor is not None and message_actor != person.id:
+            granted = False
+            reason = "Only the message author or the owner can modify a memory message."
+
     audit_metadata["rank"] = int(effective_rank)
     audit_metadata["resource_scope"] = scope
     audit_metadata["delegated"] = principal.is_delegated
@@ -302,6 +407,7 @@ async def authorize(
             try:
                 approved = await approval.approve(request)
             except Exception as exc:  # noqa: BLE001 - approval failure fails closed
+                await _rollback_quietly(session)
                 granted = False
                 unavailable_message = "Approval service is unavailable; the action was denied."
                 reason = unavailable_message
@@ -409,7 +515,7 @@ async def authorize_collection(
     elif effective_rank == TrustRank.OWNER and cap == Capability.MEMORY_READ:
         scopes = {
             f"conversation:{conversation_id}"
-            for conversation_id in await _load_owned_conversation_ids(
+            for conversation_id in await _load_owner_access_conversation_ids(
                 session, person.id
             )
         }
@@ -476,6 +582,8 @@ async def authorize_memory_write(
     conversation_id: str | None = None,
     person_id: str | None = None,
     message_role: str | None = None,
+    message_id: str | None = None,
+    require_conversation_owner: bool = False,
     action: str = "memory.write",
 ) -> AuthorizationResult:
     if conversation_id is not None:
@@ -484,7 +592,13 @@ async def authorize_memory_write(
         scope = f"person:{person_id}"
     else:
         raise ValueError("Memory write authorization needs a conversation or person scope.")
-    metadata = {"message_role": message_role} if message_role is not None else None
+    metadata: dict[str, Any] = {}
+    if message_role is not None:
+        metadata["message_role"] = message_role
+    if message_id is not None:
+        metadata["memory_message_id"] = message_id
+    if require_conversation_owner:
+        metadata["require_conversation_owner"] = True
     return await authorize(
         session,
         principal,
@@ -492,7 +606,7 @@ async def authorize_memory_write(
         resource=scope,
         resource_scope=scope,
         action=action,
-        metadata=metadata,
+        metadata=metadata or None,
     )
 
 
@@ -542,14 +656,30 @@ async def authorize_terminal_use(
     approval_required: bool = True,
     command_hash: str | None = None,
 ) -> AuthorizationResult:
+    resource = f"terminal:{target}"
+    if approval_required and (not command_hash or not command_hash.strip()):
+        reason = "An exact command hash is required for terminal approval."
+        await _audit_decision(
+            session,
+            principal,
+            action="terminal.execute",
+            decision="denied",
+            resource=resource,
+            reason=reason,
+            metadata={
+                "capability": Capability.TERMINAL.value,
+                "subject_id": principal.subject_id,
+            },
+        )
+        raise PolicyDenied(reason, capability=Capability.TERMINAL, resource=resource)
     parameters: dict[str, Any] = {"target": target}
-    if command_hash:
+    if command_hash is not None:
         parameters["command_hash"] = command_hash
     return await authorize(
         session,
         principal,
         Capability.TERMINAL,
-        resource=f"terminal:{target}",
+        resource=resource,
         action="terminal.execute",
         approval_required=approval_required,
         approval=approval,
@@ -650,14 +780,34 @@ async def authorize_external_message(
     content_hash: str | None = None,
     approval: ApprovalService | None = None,
 ) -> AuthorizationResult:
-    parameters: dict[str, Any] = {"channel": channel, "recipient": recipient}
-    if content_hash:
-        parameters["content_hash"] = content_hash
+    resource = f"message:{channel}:{recipient}"
+    if not content_hash or not content_hash.strip():
+        reason = "An exact content hash is required for external-message approval."
+        await _audit_decision(
+            session,
+            principal,
+            action="external_message.send",
+            decision="denied",
+            resource=resource,
+            reason=reason,
+            metadata={
+                "capability": Capability.EXTERNAL_MESSAGE.value,
+                "subject_id": principal.subject_id,
+            },
+        )
+        raise PolicyDenied(
+            reason, capability=Capability.EXTERNAL_MESSAGE, resource=resource
+        )
+    parameters: dict[str, Any] = {
+        "channel": channel,
+        "recipient": recipient,
+        "content_hash": content_hash,
+    }
     return await authorize(
         session,
         principal,
         Capability.EXTERNAL_MESSAGE,
-        resource=f"message:{channel}:{recipient}",
+        resource=resource,
         action="external_message.send",
         approval_required=True,
         approval=approval,
@@ -809,6 +959,22 @@ async def authorize_identity_management(
     )
 
 
+async def authorize_approval_management(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    action: str = "approval.manage",
+    resource: str = "approvals",
+) -> AuthorizationResult:
+    return await authorize(
+        session,
+        principal,
+        Capability.APPROVAL_MANAGE,
+        resource=resource,
+        action=action,
+    )
+
+
 __all__ = [
     "ApprovalRequest",
     "ApprovalService",
@@ -816,6 +982,7 @@ __all__ = [
     "PolicyDenied",
     "PolicyUnavailable",
     "authorize",
+    "authorize_approval_management",
     "authorize_calendar_access",
     "authorize_code_assistance",
     "authorize_collection",

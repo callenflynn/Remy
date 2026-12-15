@@ -180,7 +180,11 @@ async def test_approval_outage_returns_safe_503_through_api(client, seeded) -> N
         session=Depends(get_session),  # noqa: B008
     ) -> dict[str, bool]:
         await authorize_terminal_use(
-            session, principal, "vm", approval=BrokenApproval()
+            session,
+            principal,
+            "vm",
+            approval=BrokenApproval(),
+            command_hash="hash-one",
         )
         return {"approved": True}
 

@@ -6,7 +6,7 @@ from src.api.audit import AuditUnavailable
 from src.api.config import get_settings
 from src.api.errors import InvalidRequest, ResourceNotFound
 from src.api.policy import PolicyDenied, PolicyUnavailable
-from src.api.routes import admin, chat, health, memory
+from src.api.routes import admin, approvals, chat, health, memory
 from src.api.security import IdentityRejected, IdentityUnavailable
 from src.memory.service import MemoryNotFound, MemoryUnavailable
 
@@ -17,7 +17,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -81,4 +81,5 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 app.include_router(health.router)
 app.include_router(chat.router)
 app.include_router(memory.router)
+app.include_router(approvals.router)
 app.include_router(admin.router)
