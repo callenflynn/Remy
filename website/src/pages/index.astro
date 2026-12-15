@@ -26,7 +26,6 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
     }
 
     .hero-inner,
-    .study-inner,
     .explore-grid,
     .note-inner {
       position: relative;
@@ -54,8 +53,6 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 
     .study { min-height: clamp(18rem, 42vw, 34rem); border-block: 1px solid var(--color-border); background: rgba(18, 19, 22, 0.84); }
     .study-art img { width: min(72rem, 110%); top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-3deg); opacity: 0.3; }
-    .study-inner { min-height: inherit; display: flex; align-items: flex-end; justify-content: space-between; gap: 2rem; padding-block: clamp(1.5rem, 4vw, 3rem); }
-    .study-label { margin: 0; font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.11em; text-transform: uppercase; color: var(--color-text-muted); }
 
     .explore-art img {
       width: min(31rem, 44vw);
@@ -88,13 +85,13 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
     .hero { position: relative; min-height: min(720px, calc(100vh - 74px)); display: flex; align-items: center; padding-block: clamp(5rem, 13vw, 10rem) clamp(4rem, 10vw, 8rem); }
     .hero::after { content: ""; position: absolute; width: min(52vw, 700px); aspect-ratio: 1; right: -18vw; top: 10%; border: 1px solid rgba(255, 59, 0, 0.28); border-radius: 50%; box-shadow: 0 0 0 70px rgba(255, 59, 0, 0.035), 0 0 0 140px rgba(255, 59, 0, 0.025); pointer-events: none; }
     .hero-inner { position: relative; z-index: 1; width: 100%; }
-    .hero h1 { max-width: 10ch; font-size: clamp(4rem, 11vw, 9rem); line-height: 0.87; letter-spacing: -0.055em; }
+    .hero h1 { max-width: 10ch; font-size: clamp(2.75rem, 11vw, 9rem); line-height: 0.87; letter-spacing: -0.055em; }
     .hero h1 .accent { color: var(--color-accent); }
     .lede { max-width: 42rem; margin-top: 2rem; font-size: clamp(1.15rem, 2vw, 1.45rem); line-height: 1.45; color: var(--color-text); }
     .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
     .explore { border-block: 1px solid var(--color-border); background: rgba(18, 19, 22, 0.84); }
     .explore-grid { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: clamp(2rem, 8vw, 8rem); padding-block: clamp(3rem, 7vw, 6rem); }
-    .explore h2 { max-width: 9ch; font-size: clamp(2.4rem, 5vw, 4.5rem); }
+    .explore h2 { max-width: 12ch; font-size: clamp(2.4rem, 5vw, 4.5rem); }
     .explore-intro p { max-width: 34ch; }
     .ideas { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; border: 1px solid var(--color-border); background: var(--color-border); }
     .idea { min-height: 11rem; padding: 1.4rem; background: var(--color-bg); }
@@ -116,19 +113,19 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       .idea:last-child { grid-column: auto; }
 
       .study-art img {
-        width: 48rem;
+        width: min(48rem, 145vw);
         opacity: 0.22;
       }
 
       .explore-art img {
-        width: 19rem;
+        width: min(19rem, 80vw);
         top: 1rem;
         left: -7rem;
         opacity: 0.12;
       }
 
       .note-art img {
-        width: 22rem;
+        width: min(22rem, 82vw);
         top: 1rem;
         right: -8rem;
         opacity: 0.11;
@@ -152,13 +149,9 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       </div>
     </section>
 
-    <section class="study wrap" aria-label="Visual study">
+    <section class="study wrap">
       <div class="section-art study-art" aria-hidden="true">
         <img src={`${base}img3.png`} alt="" width="1008" height="662" />
-      </div>
-      <div class="study-inner">
-        <p class="study-label">Visual study / 03</p>
-        <p class="study-label">Form + memory</p>
       </div>
     </section>
 
@@ -168,14 +161,12 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       </div>
       <div class="wrap explore-grid">
         <div class="explore-intro">
-          <p class="eyebrow">The direction</p>
-          <h2>A small interface for a lot of context.</h2>
+          <h2>The first version stays small.</h2>
           <p>
-            The first version is intentionally narrow: one clear conversation,
-            backed by memory that can grow with the relationship.
+            It starts with one conversation and memory that can grow over time.
           </p>
         </div>
-        <div class="ideas" aria-label="Areas being explored">
+        <div class="ideas" aria-label="Planned areas">
           <article class="idea">
             <span class="idea-number">01 / CONVERSATION</span>
             <h3>Clean, fast chat</h3>
@@ -188,7 +179,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
           </article>
           <article class="idea">
             <span class="idea-number">03 / AGENCY</span>
-            <h3>Tasks that continue</h3>
+            <h3>Work beyond chat</h3>
             <p>Connectors, scheduled tasks, and controlled computer work as the project matures.</p>
           </article>
         </div>
