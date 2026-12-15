@@ -57,8 +57,8 @@ needIn("index.html", ["remy-wordmark.svg", 'alt="Remy"'], "header/footer brand")
 needIn("favicon.svg", ["#FF3B00"], "favicon brand mark");
 needIn("og-image.svg", ["#FF3B00", "evenodd"], "og-image brand mark");
 
-// Verified install commands must appear (homepage close + installation page).
-needIn("index.html", ["Remy-mini-01", "Remy Harness", "remy-wordmark.svg"], "homepage");
+// The homepage should retain its current landing-page message and brand asset.
+needIn("index.html", ["Built around", "Currently being rebuilt", "remy-wordmark.svg"], "homepage");
 
 // Docs must carry the Remy restyle hook, site links, and fixed edit paths.
 needIn(join("docs", "index.html"), [
