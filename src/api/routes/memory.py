@@ -44,6 +44,10 @@ async def list_conversations(
 async def list_messages(
     conversation_id: str,
     include_archived: bool = False,
+    include_proposed: bool = False,
+    memory_type: str | None = None,
+    min_importance: int | None = Query(default=None, ge=0, le=3),
+    min_confidence: float | None = Query(default=None, ge=0.0, le=1.0),
     principal: Principal = Depends(authenticated_principal),  # noqa: B008
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> list[MessageOut]:
@@ -52,6 +56,10 @@ async def list_messages(
         principal,
         conversation_id,
         include_archived=include_archived,
+        include_proposed=include_proposed,
+        memory_type=memory_type,
+        min_importance=min_importance,
+        min_confidence=min_confidence,
     )
     return [MessageOut.model_validate(item) for item in messages]
 
@@ -98,6 +106,11 @@ async def correct_message(
         content=payload.content,
         provenance=payload.provenance,
         source=payload.source,
+        memory_type=payload.memory_type,
+        importance=payload.importance,
+        confidence=payload.confidence,
+        retention_review_at=payload.retention_review_at,
+        clear_retention_review=payload.clear_retention_review,
     )
     return MessageOut.model_validate(message)
 
@@ -223,6 +236,10 @@ async def search_messages(
     q: str = Query(min_length=1),
     conversation_id: str | None = None,
     include_archived: bool = False,
+    include_proposed: bool = False,
+    memory_type: str | None = None,
+    min_importance: int | None = Query(default=None, ge=0, le=3),
+    min_confidence: float | None = Query(default=None, ge=0.0, le=1.0),
     principal: Principal = Depends(authenticated_principal),  # noqa: B008
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> list[MessageOut]:
@@ -232,5 +249,9 @@ async def search_messages(
         q,
         conversation_id=conversation_id,
         include_archived=include_archived,
+        include_proposed=include_proposed,
+        memory_type=memory_type,
+        min_importance=min_importance,
+        min_confidence=min_confidence,
     )
     return [MessageOut.model_validate(item) for item in messages]
