@@ -113,6 +113,21 @@ async def test_database_rejects_a_second_rank_zero_person(database) -> None:
         await session.rollback()
 
 
+async def test_fresh_migrations_record_audit_guard_in_version_order(
+    tmp_path,
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'fresh.db'}")
+    try:
+        applied = await apply_migrations(engine)
+        assert applied == [
+            "0001_initial",
+            "0002_audit_append_only",
+            "0003_single_owner",
+        ]
+    finally:
+        await engine.dispose()
+
+
 async def test_partial_migration_rolls_back_without_recording_version(
     tmp_path, monkeypatch
 ) -> None:
