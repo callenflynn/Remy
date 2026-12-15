@@ -3,3 +3,12 @@
 *.md.tmp
 *.remy-ckpt
 /freebuff
+
+# Remy platform development
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.next/
+node_modules/
