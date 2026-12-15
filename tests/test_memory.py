@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import pytest
+
+from src.api.policy import PolicyDenied, authorize_delegation
+from src.memory.service import MemoryService
+from tests.support import audit_events, auth, create_conversation_with_message, principal_for
+
+
+async def _grant(
+    client, seeded, capability: str, resource_scope: str
+) -> dict:
+    response = await client.post(
+        "/v1/grants",
+        json={
+            "person_id": seeded.trusted_id,
+            "capability": capability,
+            "resource_scope": resource_scope,
+            "reason": "test access",
+        },
+        headers=auth("owner-secret"),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def test_rank_two_cannot_list_search_summarize_export_or_write_memory(
+    client, seeded
+) -> None:
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Private", "secret apple note"
+    )
+    headers = auth("public-secret")
+    checks = [
+        client.get("/v1/memory/conversations", headers=headers),
+        client.get(
+            f"/v1/memory/conversations/{conversation_id}/messages", headers=headers
+        ),
+        client.get("/v1/memory/search?q=apple", headers=headers),
+        client.get(
+            f"/v1/memory/conversations/{conversation_id}/summary", headers=headers
+        ),
+        client.get(
+            f"/v1/memory/conversations/{conversation_id}/export", headers=headers
+        ),
+        client.post(
+            f"/v1/memory/conversations/{conversation_id}/messages",
+            json={"role": "user", "content": "hello"},
+            headers=headers,
+        ),
+        client.post(
+            "/v1/memory/conversations", json={"title": "Mine"}, headers=headers
+        ),
+    ]
+    for check in checks:
+        response = await check
+        assert response.status_code == 403, response.text
+    denied = await audit_events(
+        seeded.database, actor_id=seeded.public_id, decision="denied"
+    )
+    assert len(denied) >= len(checks)
+
+
+async def test_rank_one_without_grant_cannot_access_memory(client, seeded) -> None:
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Private", "secret apple note"
+    )
+    headers = auth("friend-secret")
+    for response in (
+        await client.get(
+            f"/v1/memory/conversations/{conversation_id}/messages", headers=headers
+        ),
+        await client.get("/v1/memory/search?q=apple", headers=headers),
+        await client.get(
+            f"/v1/memory/conversations/{conversation_id}/summary", headers=headers
+        ),
+        await client.get(
+            f"/v1/memory/conversations/{conversation_id}/export", headers=headers
+        ),
+        await client.get("/v1/memory/conversations", headers=headers),
+    ):
+        assert response.status_code == 403, response.text
+
+
+async def test_rank_one_receives_only_explicitly_scoped_memory_and_cannot_escalate(
+    client, seeded
+) -> None:
+    allowed_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Allowed", "apple shared note"
+    )
+    hidden_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Hidden", "banana private note"
+    )
+    await _grant(client, seeded, "memory:read", f"conversation:{allowed_id}")
+    headers = auth("friend-secret")
+
+    messages = await client.get(
+        f"/v1/memory/conversations/{allowed_id}/messages", headers=headers
+    )
+    assert messages.status_code == 200
+    assert messages.json()[0]["content"] == "apple shared note"
+
+    assert (
+        await client.get(
+            f"/v1/memory/conversations/{hidden_id}/messages", headers=headers
+        )
+    ).status_code == 403
+
+    listing = await client.get("/v1/memory/conversations", headers=headers)
+    assert listing.status_code == 200
+    assert [item["id"] for item in listing.json()] == [allowed_id]
+
+    search_shared = await client.get("/v1/memory/search?q=apple", headers=headers)
+    assert search_shared.status_code == 200
+    assert [item["content"] for item in search_shared.json()] == ["apple shared note"]
+
+    search_hidden = await client.get("/v1/memory/search?q=banana", headers=headers)
+    assert search_hidden.status_code == 200
+    assert search_hidden.json() == []
+
+    summary = await client.get(
+        f"/v1/memory/conversations/{allowed_id}/summary", headers=headers
+    )
+    assert summary.status_code == 200
+    assert "apple shared note" in summary.json()["summary"]
+    assert "banana private note" not in summary.json()["summary"]
+
+    assert (
+        await client.get(
+            f"/v1/memory/conversations/{hidden_id}/summary", headers=headers
+        )
+    ).status_code == 403
+    assert (
+        await client.get(
+            f"/v1/memory/conversations/{hidden_id}/export", headers=headers
+        )
+    ).status_code == 403
+
+    exported = await client.get(
+        f"/v1/memory/conversations/{allowed_id}/export", headers=headers
+    )
+    assert exported.status_code == 200
+    contents = [item["content"] for item in exported.json()["messages"]]
+    assert contents == ["apple shared note"]
+
+    # A searched result from another conversation is still denied by scope.
+    assert (
+        await client.get(
+            f"/v1/memory/search?q=banana&conversation_id={hidden_id}", headers=headers
+        )
+    ).status_code == 403
+
+
+async def test_memory_writes_record_actor_and_provenance(client, seeded) -> None:
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Shared", "initial"
+    )
+    headers = auth("friend-secret")
+    denied = await client.post(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        json={"role": "user", "content": "unapproved"},
+        headers=headers,
+    )
+    assert denied.status_code == 403
+
+    await _grant(client, seeded, "memory:write", f"conversation:{conversation_id}")
+    created = await client.post(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        json={
+            "role": "user",
+            "content": "friend statement",
+            "provenance": "inferred",
+            "source": "connector",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["actor_person_id"] == seeded.trusted_id
+    assert body["provenance"] == "inferred"
+    assert body["source"] == "connector"
+
+    owner_view = await client.get(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        headers=auth("owner-secret"),
+    )
+    assert owner_view.status_code == 200
+    assert owner_view.json()[-1]["actor_person_id"] == seeded.trusted_id
+
+
+async def test_revoking_grant_removes_access_and_is_audited(client, seeded) -> None:
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Private", "secret"
+    )
+    grant = await _grant(client, seeded, "memory:read", f"conversation:{conversation_id}")
+    headers = auth("friend-secret")
+    assert (
+        await client.get(
+            f"/v1/memory/conversations/{conversation_id}/messages", headers=headers
+        )
+    ).status_code == 200
+
+    response = await client.post(
+        f"/v1/grants/{grant['id']}/revoke",
+        json={"reason": "no longer needed"},
+        headers=auth("owner-secret"),
+    )
+    assert response.status_code == 200
+    assert response.json()["revoked_at"] is not None
+
+    assert (
+        await client.get(
+            f"/v1/memory/conversations/{conversation_id}/messages", headers=headers
+        )
+    ).status_code == 403
+    revocations = await audit_events(seeded.database, action="grant.revoke")
+    assert len(revocations) == 1
+
+
+async def test_delegated_principal_cannot_use_memory_access(seeded) -> None:
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Private", "secret"
+    )
+    owner = await principal_for(seeded.database, seeded.settings, "owner-secret")
+    async with seeded.database.Session() as session:
+        delegated = await authorize_delegation(session, owner, requested_rank=2)
+        with pytest.raises(PolicyDenied):
+            await MemoryService().list_messages(session, delegated, conversation_id)
+
+
+async def test_memory_storage_failure_fails_closed(client, seeded) -> None:
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Private", "secret"
+    )
+    async with seeded.database.engine.begin() as connection:
+        await connection.exec_driver_sql("DROP TABLE messages")
+    response = await client.get(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        headers=auth("owner-secret"),
+    )
+    assert response.status_code == 503
+
+
+async def test_missing_policy_storage_denies_rank_one(client, seeded) -> None:
+    conversation_id, _ = await create_conversation_with_message(
+        seeded.database, seeded.owner_id, "Private", "secret"
+    )
+    async with seeded.database.engine.begin() as connection:
+        await connection.exec_driver_sql("DROP TABLE trust_grants")
+    response = await client.get(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        headers=auth("friend-secret"),
+    )
+    assert response.status_code == 503
+    collection = await client.get(
+        "/v1/memory/conversations", headers=auth("friend-secret")
+    )
+    assert collection.status_code == 503
+
+
+async def test_rank_one_can_create_conversation_only_with_person_write_grant(
+    client, seeded
+) -> None:
+    headers = auth("friend-secret")
+    denied = await client.post(
+        "/v1/memory/conversations", json={"title": "No grant"}, headers=headers
+    )
+    assert denied.status_code == 403
+    await _grant(client, seeded, "memory:write", f"person:{seeded.trusted_id}")
+    created = await client.post(
+        "/v1/memory/conversations", json={"title": "My notes"}, headers=headers
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["owner_person_id"] == seeded.trusted_id
+    assert created.json()["title"] == "My notes"
