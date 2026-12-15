@@ -92,8 +92,6 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
     .hero h1 .accent { color: var(--color-accent); }
     .lede { max-width: 42rem; margin-top: 2rem; font-size: clamp(1.15rem, 2vw, 1.45rem); line-height: 1.45; color: var(--color-text); }
     .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
-    .status { display: inline-flex; align-items: center; gap: 0.6rem; margin-top: 3.5rem; font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.11em; text-transform: uppercase; color: var(--color-text-muted); }
-    .status::before { content: ""; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 5px var(--color-accent-soft); }
     .explore { border-block: 1px solid var(--color-border); background: rgba(18, 19, 22, 0.84); }
     .explore-grid { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: clamp(2rem, 8vw, 8rem); padding-block: clamp(3rem, 7vw, 6rem); }
     .explore h2 { max-width: 9ch; font-size: clamp(2.4rem, 5vw, 4.5rem); }
@@ -150,31 +148,11 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
         <p class="eyebrow">A personal AI project</p>
         <h1>Built around <span class="accent">you.</span></h1>
         <p class="lede">
-          Remy is a personal AI assistant capable of handling real tasks, learning you, and making your life easier.
+          Remy is a personal AI assistant for conversation, memory, and tasks.
         </p>
         <div class="actions">
           <a class="btn btn-primary" href="https://github.com/callenflynn/Remy">View the repository</a>
           <a class="btn btn-ghost" href={`${base}docs/`}>Read the docs</a>
-        </div>
-        <p class="status">Currently being rebuilt from scratch</p>
-      </div>
-    </section>
-
-    <section class="art-section wrap" aria-label="Remy visual studies">
-      <div class="art-grid">
-        <figure class="art-panel art-wide">
-          <img src={`${base}img3.png`} width="1008" height="662" loading="lazy" />
-          <figcaption class="art-caption"><span>VISUAL STUDY / 03</span><span>FORM + MEMORY</span></figcaption>
-        </figure>
-        <div class="art-pair">
-          <figure class="art-panel">
-            <img src={`${base}img1.png`} width="394" height="712" loading="lazy" />
-            <figcaption class="art-caption"><span>01</span><span>TRACE</span></figcaption>
-          </figure>
-          <figure class="art-panel">
-            <img src={`${base}img2.png`} width="439" height="712" loading="lazy" />
-            <figcaption class="art-caption"><span>02</span><span>CONTEXT</span></figcaption>
-          </figure>
         </div>
       </div>
     </section>
@@ -186,7 +164,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       <div class="wrap explore-grid">
         <div class="explore-intro">
           <p class="eyebrow">The direction</p>
-          <h2>Small surface. Deep context.</h2>
+          <h2>A small interface for a lot of context.</h2>
           <p>
             The first version is intentionally narrow: one clear conversation,
             backed by memory that can grow with the relationship.
@@ -205,7 +183,7 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
           </article>
           <article class="idea">
             <span class="idea-number">03 / AGENCY</span>
-            <h3>Useful follow-through</h3>
+            <h3>Tasks that continue</h3>
             <p>Connectors, scheduled tasks, and controlled computer work as the project matures.</p>
           </article>
         </div>
