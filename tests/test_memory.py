@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import func, select
 
+from src.api.audit import AuditUnavailable
+from src.api.models import Conversation, Message
 from src.api.policy import PolicyDenied, authorize_delegation
+from src.memory import service as memory_service
 from src.memory.service import MemoryService
-from tests.support import audit_events, auth, create_conversation_with_message, principal_for
+from tests.support import (
+    audit_events,
+    auth,
+    create_conversation_with_message,
+    metadata,
+    principal_for,
+)
 
 
 async def _grant(
@@ -273,3 +283,102 @@ async def test_rank_one_can_create_conversation_only_with_person_write_grant(
     assert created.status_code == 201, created.text
     assert created.json()["owner_person_id"] == seeded.trusted_id
     assert created.json()["title"] == "My notes"
+    conversation_id = created.json()["id"]
+
+    # Ownership alone does not bypass the read-grant requirement.
+    assert (
+        await client.get(
+            f"/v1/memory/conversations/{conversation_id}/messages", headers=headers
+        )
+    ).status_code == 403
+    await _grant(client, seeded, "memory:read", f"conversation:{conversation_id}")
+    assert (
+        await client.get(
+            f"/v1/memory/conversations/{conversation_id}/messages", headers=headers
+        )
+    ).status_code == 200
+
+
+async def test_memory_mutations_emit_separate_content_free_audit_events(
+    client, seeded
+) -> None:
+    created = await client.post(
+        "/v1/memory/conversations",
+        json={"title": "Private title marker"},
+        headers=auth("owner-secret"),
+    )
+    assert created.status_code == 201
+    conversation_id = created.json()["id"]
+    appended = await client.post(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        json={"role": "user", "content": "private content marker"},
+        headers=auth("owner-secret"),
+    )
+    assert appended.status_code == 201
+    message_id = appended.json()["id"]
+
+    conversation_events = await audit_events(
+        seeded.database, action="memory.conversation.create"
+    )
+    message_events = await audit_events(
+        seeded.database, action="memory.message.append"
+    )
+    assert len(conversation_events) == 1
+    assert len(message_events) == 1
+    assert metadata(conversation_events[0])["conversation_id"] == conversation_id
+    message_data = metadata(message_events[0])
+    assert message_data["message_id"] == message_id
+    assert message_data["conversation_id"] == conversation_id
+    assert message_data["actor_person_id"] == seeded.owner_id
+    assert message_data["provenance"] == "stated"
+    for event in (conversation_events[0], message_events[0]):
+        assert "private title marker" not in (event.metadata_json or "")
+        assert "private content marker" not in (event.metadata_json or "")
+        assert "private content marker" not in event.reason
+    create_auth_events = await audit_events(
+        seeded.database, action="memory.create"
+    )
+    write_auth_events = await audit_events(
+        seeded.database, action="memory.write"
+    )
+    assert len(create_auth_events) == 1
+    assert len(write_auth_events) == 1
+
+
+async def test_memory_audit_failure_rolls_back_mutation(
+    client, seeded, monkeypatch
+) -> None:
+    created = await client.post(
+        "/v1/memory/conversations",
+        json={"title": "Existing"},
+        headers=auth("owner-secret"),
+    )
+    assert created.status_code == 201
+    conversation_id = created.json()["id"]
+
+    async def fail_audit(*args, **kwargs):
+        raise AuditUnavailable(
+            "The audit service is unavailable; the action was not authorized."
+        )
+
+    monkeypatch.setattr(memory_service, "add_audit_event", fail_audit)
+    blocked_message = await client.post(
+        f"/v1/memory/conversations/{conversation_id}/messages",
+        json={"role": "user", "content": "must not persist"},
+        headers=auth("owner-secret"),
+    )
+    assert blocked_message.status_code == 503
+    blocked_conversation = await client.post(
+        "/v1/memory/conversations",
+        json={"title": "must not persist"},
+        headers=auth("owner-secret"),
+    )
+    assert blocked_conversation.status_code == 503
+
+    async with seeded.database.Session() as session:
+        conversation_count = await session.scalar(
+            select(func.count()).select_from(Conversation)
+        )
+        message_count = await session.scalar(select(func.count()).select_from(Message))
+    assert conversation_count == 1
+    assert message_count == 0

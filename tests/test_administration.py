@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from src.api import administration
+from src.api.audit import AuditUnavailable
 from src.api.errors import InvalidRequest
-from src.api.models import Person, TrustGrant
+from src.api.models import AgentProfile, Person, TrustGrant
 from tests.support import (
     audit_events,
     auth,
@@ -410,6 +412,64 @@ class _RaceSession:
 
     async def refresh(self, instance) -> None:
         pass
+
+
+async def test_admin_mutations_rollback_when_domain_audit_fails(
+    client, seeded, monkeypatch
+) -> None:
+    existing_grant = await client.post(
+        "/v1/grants",
+        json={
+            "person_id": seeded.trusted_id,
+            "capability": "calendar",
+            "resource_scope": "calendar:primary",
+            "reason": "initial access",
+        },
+        headers=auth("owner-secret"),
+    )
+    assert existing_grant.status_code == 201
+    existing_grant_id = existing_grant.json()["id"]
+
+    async def fail_audit(*args, **kwargs):
+        raise AuditUnavailable(
+            "The audit service is unavailable; the action was not authorized."
+        )
+
+    monkeypatch.setattr(administration, "add_audit_event", fail_audit)
+    profile = await client.post(
+        "/v1/profiles",
+        json={"name": "Should not persist"},
+        headers=auth("owner-secret"),
+    )
+    grant = await client.post(
+        "/v1/grants",
+        json={
+            "person_id": seeded.trusted_id,
+            "capability": "calendar",
+            "resource_scope": "calendar:secondary",
+            "reason": "must roll back",
+        },
+        headers=auth("owner-secret"),
+    )
+    demotion = await client.post(
+        f"/v1/people/{seeded.trusted_id}/rank",
+        json={"rank": 2, "reason": "must roll back"},
+        headers=auth("owner-secret"),
+    )
+    assert profile.status_code == 503
+    assert grant.status_code == 503
+    assert demotion.status_code == 503
+
+    async with seeded.database.Session() as session:
+        profiles = (await session.execute(select(AgentProfile))).scalars().all()
+        grants = (await session.execute(select(TrustGrant))).scalars().all()
+        person = await session.get(Person, seeded.trusted_id)
+    assert profiles == []
+    assert len(grants) == 1
+    assert grants[0].id == existing_grant_id
+    assert grants[0].revoked_at is None
+    assert person is not None
+    assert person.trust_rank == 1
 
 
 async def test_duplicate_person_race_returns_invalid_request(
