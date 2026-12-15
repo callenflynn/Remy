@@ -63,6 +63,10 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
         raise RuntimeError(f"No versioned SQL migrations found in {MIGRATIONS_DIR}.")
     applied_now: list[str] = []
     async with engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            # SQLite's default driver mode does not open a transaction for DDL.
+            # Start it explicitly so a failing migration rolls back all DDL/DML.
+            await connection.exec_driver_sql("BEGIN IMMEDIATE")
         await connection.execute(
             text(
                 "CREATE TABLE IF NOT EXISTS schema_migrations ("
