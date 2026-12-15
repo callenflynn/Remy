@@ -105,6 +105,16 @@ Removed the development-only code health framework and its AST/lint/reporting he
 
 The post-removal checks all passed. `python3 -m compileall -q src/core` passed, the broad import closure plus `tui_gateway` and `terminal_backends.docker` passed, the Hermes CLI help checks passed, the gateway started in a fresh temporary home, authenticated `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`, and authenticated `POST /v1/chat/completions` returned HTTP 200 with the expected unconfigured-provider error `Codex Responses stream did not emit a terminal response` and `hermes.failed=true`.
 
+### Candidate 13: `src/core/scripts/desktop_rig/`
+
+Removed the desktop QA/probing rig. It is development-only and has no serving-path import. Runtime-adjacent packaging and release scripts remain where Hermes imports them lazily; this removal does not change the backend terminal implementations.
+
+The post-removal checks all passed. `python3 -m compileall -q src/core` passed, the broad import closure plus `tui_gateway` and `terminal_backends.docker` passed, the Hermes CLI help checks passed, the gateway started in a fresh temporary home, authenticated `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`, and authenticated `POST /v1/chat/completions` returned HTTP 200 with the expected unconfigured-provider error `Codex Responses stream did not emit a terminal response` and `hermes.failed=true`.
+
+## Stripping phase exit
+
+The clearly removable UI, test, evaluation, contributor, packaging, CI, and desktop-QA groups have been removed one candidate at a time and committed separately. The remaining Hermes tree is intentionally runtime-sensitive or needed by lazy runtime commands, including `agent`, `gateway`, `tools`, `persistence`, `plugins`, `skills`, `cron`, `providers`, `terminal_backends`, `speech`, `pm`, `hermes_platform`, `hermes_secret_port`, `tui_gateway`, `bots`, and selected `scripts/bundles`, `scripts/releases`, and installer/update modules. The next phase may begin Remy-specific branding and trust-rank enforcement in the separate root `src/` structure.
+
 ## Next stripping procedure
 
 Before removing any group, inspect its imports and tests. Remove only one candidate group at a time, beginning with clearly removable UI or documentation groups such as `apps/`, `web/`, `ui-tui/`, or an upstream `website/` directory, while preserving Remy's separate `website/` landing page. Keep `pm/`, `hermes_platform/`, `hermes_secret_port/`, `speech/`, `tui_gateway/`, and `bots/` until import and startup evidence proves they are unnecessary.
