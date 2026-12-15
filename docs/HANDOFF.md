@@ -45,6 +45,12 @@ Inspected Hermes's typed API helpers and gateway client under `web/src/lib/` bef
 
 The post-removal checks all passed. `python3 -m compileall -q src/core` passed, the broad import closure passed for the ten baseline modules, the gateway started in a fresh temporary home, authenticated `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`, and authenticated `POST /v1/chat/completions` returned HTTP 200 with the expected unconfigured-provider error `Codex Responses stream did not emit a terminal response` and `hermes.failed=true`.
 
+### Candidate 3: `src/core/ui-tui/`
+
+Removed Hermes's TypeScript/Ink terminal client. Its references are lazy launch, build, and test paths; the Python `tui_gateway/` package was retained because it is a backend transport boundary. The backend import closure does not require the TypeScript workspace.
+
+The post-removal checks all passed. `python3 -m compileall -q src/core` passed, the broad import closure plus `tui_gateway` passed, the gateway started in a fresh temporary home, authenticated `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`, and authenticated `POST /v1/chat/completions` returned HTTP 200 with the expected unconfigured-provider error `Codex Responses stream did not emit a terminal response` and `hermes.failed=true`.
+
 ## Next stripping procedure
 
 Before removing any group, inspect its imports and tests. Remove only one candidate group at a time, beginning with clearly removable UI or documentation groups such as `apps/`, `web/`, `ui-tui/`, or an upstream `website/` directory, while preserving Remy's separate `website/` landing page. Keep `pm/`, `hermes_platform/`, `hermes_secret_port/`, `speech/`, `tui_gateway/`, and `bots/` until import and startup evidence proves they are unnecessary.
