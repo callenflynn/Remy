@@ -2,9 +2,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.api.audit import AuditUnavailable, add_audit_event
 from src.api.errors import ResourceNotFound
 from src.api.models import Conversation, Message, new_id, utc_now
 from src.api.policy import (
+    PolicyUnavailable,
     authorize_memory_collection,
     authorize_memory_read,
     authorize_memory_write,
@@ -71,10 +73,27 @@ class MemoryService:
             created_at=utc_now(),
             updated_at=utc_now(),
         )
-        session.add(conversation)
         try:
+            session.add(conversation)
+            await session.flush()
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="memory.conversation.create",
+                decision="allowed",
+                resource=f"conversation:{conversation.id}",
+                reason="Authorized conversation creation.",
+                metadata={
+                    "conversation_id": conversation.id,
+                    "owner_person_id": conversation.owner_person_id,
+                    "actor_person_id": principal.person_id,
+                },
+            )
             await session.commit()
             await session.refresh(conversation)
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
         except SQLAlchemyError as exc:
             await session.rollback()
             raise MemoryUnavailable("Memory storage is unavailable.") from exc
@@ -98,6 +117,7 @@ class MemoryService:
             action="memory.write",
         )
         await self._load_conversation(session, conversation_id)
+        now = utc_now()
         message = Message(
             id=new_id(),
             conversation_id=conversation_id,
@@ -106,13 +126,33 @@ class MemoryService:
             content=content,
             provenance=provenance,
             source=source,
-            observed_at=utc_now(),
-            created_at=utc_now(),
+            observed_at=now,
+            created_at=now,
         )
-        session.add(message)
         try:
+            session.add(message)
+            await session.flush()
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="memory.message.append",
+                decision="allowed",
+                resource=f"message:{message.id}",
+                reason="Authorized message append.",
+                metadata={
+                    "message_id": message.id,
+                    "conversation_id": message.conversation_id,
+                    "actor_person_id": message.actor_person_id,
+                    "role": message.role,
+                    "provenance": message.provenance,
+                    "source": message.source,
+                },
+            )
             await session.commit()
             await session.refresh(message)
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
         except SQLAlchemyError as exc:
             await session.rollback()
             raise MemoryUnavailable("Memory storage is unavailable.") from exc
