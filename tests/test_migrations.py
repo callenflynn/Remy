@@ -1,14 +1,25 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.api import migrations as migrations_module
 from src.api.audit import record_audit
 from src.api.migrations import _install_audit_guards, apply_migrations
-from src.api.models import AuditEvent, ImmutableAuditError, Person, new_id, utc_now
+from src.api.models import (
+    Approval,
+    AuditEvent,
+    Conversation,
+    ConversationShare,
+    ImmutableAuditError,
+    Person,
+    new_id,
+    utc_now,
+)
 from tests.support import audit_events
 
 
@@ -19,7 +30,15 @@ async def test_migrations_are_versioned_and_idempotent(database) -> None:
             text("SELECT version FROM schema_migrations ORDER BY version")
         )
         versions = [row[0] for row in rows]
-    assert versions == ["0001_initial", "0002_audit_append_only", "0003_single_owner"]
+    assert versions == [
+        "0001_initial",
+        "0002_audit_append_only",
+        "0003_single_owner",
+        "0004_approvals",
+        "0005_memory_lifecycle",
+        "0006_conversation_shares",
+        "0007_approval_expiry",
+    ]
     async with database.engine.connect() as connection:
         tables = await connection.execute(
             text("SELECT name FROM sqlite_master WHERE type='table'")
@@ -123,6 +142,10 @@ async def test_fresh_migrations_record_audit_guard_in_version_order(
             "0001_initial",
             "0002_audit_append_only",
             "0003_single_owner",
+            "0004_approvals",
+            "0005_memory_lifecycle",
+            "0006_conversation_shares",
+            "0007_approval_expiry",
         ]
     finally:
         await engine.dispose()
@@ -175,3 +198,274 @@ async def test_postgresql_audit_guard_sql_is_well_formed() -> None:
     assert "EXECUTE FUNCTION remy_audit_events_append_only()" in joined
     with pytest.raises(RuntimeError):
         await _install_audit_guards(connection, "mysql")
+    assert "RAISE EXCEPTION 'audit_events is append-only'" in joined
+    assert "FOR EACH ROW EXECUTE FUNCTION" in joined
+
+
+async def test_later_migrations_create_expected_columns_and_indexes(seeded) -> None:
+    database = seeded.database
+    async with database.engine.connect() as connection:
+        approval_rows = await connection.execute(text("PRAGMA table_info(approvals)"))
+        approval_columns = {row[1] for row in approval_rows}
+        message_rows = await connection.execute(text("PRAGMA table_info(messages)"))
+        message_columns = {row[1] for row in message_rows}
+        share_rows = await connection.execute(
+            text("PRAGMA table_info(conversation_shares)")
+        )
+        share_columns = {row[1] for row in share_rows}
+        index_rows = await connection.execute(
+            text("SELECT name, tbl_name FROM sqlite_master WHERE type = 'index'")
+        )
+        indexes = {(row[0], row[1]) for row in index_rows}
+    assert {
+        "requested_by_person_id",
+        "action",
+        "resource",
+        "parameters_json",
+        "reason",
+        "status",
+        "created_at",
+        "expires_at",
+        "decided_at",
+        "decided_by_person_id",
+        "decision_reason",
+        "consumed_at",
+        "expired_at",
+    } <= approval_columns
+    assert {"edited_at", "deleted_at", "archived_at"} <= message_columns
+    assert {
+        "conversation_id",
+        "shared_with_person_id",
+        "access_level",
+        "created_by_person_id",
+        "reason",
+        "created_at",
+        "revoked_at",
+        "revoked_by_person_id",
+        "revocation_reason",
+        "created_audit_event_id",
+        "revoked_audit_event_id",
+    } <= share_columns
+    for expected in (
+        ("ix_approvals_requested_by_person_id", "approvals"),
+        ("ix_approvals_status", "approvals"),
+        ("ix_approvals_action_resource", "approvals"),
+        ("ix_approvals_expired_at", "approvals"),
+        ("ix_messages_deleted_at", "messages"),
+        ("ix_messages_archived_at", "messages"),
+        ("uq_conversation_shares_active", "conversation_shares"),
+        ("ix_conversation_shares_shared_with", "conversation_shares"),
+    ):
+        assert expected in indexes
+
+
+async def test_later_migration_constraints_reject_invalid_rows_and_orphans(
+    seeded,
+) -> None:
+    database = seeded.database
+    now = utc_now()
+    async with database.Session() as session:
+        session.add(
+            Approval(
+                id=new_id(),
+                requested_by_person_id=seeded.owner_id,
+                action="terminal.execute",
+                resource="terminal:vm",
+                parameters_json="{}",
+                reason="invalid status",
+                status="bogus",
+                created_at=now,
+                expires_at=now + timedelta(minutes=5),
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    async with database.Session() as session:
+        session.add(
+            Approval(
+                id=new_id(),
+                requested_by_person_id="missing-person",
+                action="terminal.execute",
+                resource="terminal:vm",
+                parameters_json="{}",
+                reason="orphan approval",
+                status="pending",
+                created_at=now,
+                expires_at=now + timedelta(minutes=5),
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    conversation_id = new_id()
+    async with database.Session() as session:
+        session.add(
+            Conversation(
+                id=conversation_id,
+                owner_person_id=seeded.owner_id,
+                title="Migration share",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await session.commit()
+
+    async with database.Session() as session:
+        session.add(
+            ConversationShare(
+                id=new_id(),
+                conversation_id=conversation_id,
+                shared_with_person_id=seeded.owner_id,
+                access_level="bogus",
+                created_by_person_id=seeded.trusted_id,
+                reason="invalid access",
+                created_at=now,
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    async with database.Session() as session:
+        session.add(
+            ConversationShare(
+                id=new_id(),
+                conversation_id="missing-conversation",
+                shared_with_person_id=seeded.owner_id,
+                access_level="read",
+                created_by_person_id=seeded.trusted_id,
+                reason="orphan share",
+                created_at=now,
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    first_share_id = new_id()
+    async with database.Session() as session:
+        session.add(
+            ConversationShare(
+                id=first_share_id,
+                conversation_id=conversation_id,
+                shared_with_person_id=seeded.owner_id,
+                access_level="read",
+                created_by_person_id=seeded.trusted_id,
+                reason="first active share",
+                created_at=now,
+            )
+        )
+        await session.commit()
+
+    async with database.Session() as session:
+        session.add(
+            ConversationShare(
+                id=new_id(),
+                conversation_id=conversation_id,
+                shared_with_person_id=seeded.owner_id,
+                access_level="write",
+                created_by_person_id=seeded.trusted_id,
+                reason="duplicate active share",
+                created_at=now,
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    async with database.Session() as session:
+        first_share = await session.get(ConversationShare, first_share_id)
+        assert first_share is not None
+        first_share.revoked_at = now
+        await session.commit()
+        session.add(
+            ConversationShare(
+                id=new_id(),
+                conversation_id=conversation_id,
+                shared_with_person_id=seeded.owner_id,
+                access_level="write",
+                created_by_person_id=seeded.trusted_id,
+                reason="new active share after revoke",
+                created_at=now,
+            )
+        )
+        await session.commit()
+
+    async with database.Session() as session:
+        await session.execute(
+            text("DELETE FROM conversations WHERE id = :id"),
+            {"id": conversation_id},
+        )
+        await session.commit()
+    async with database.Session() as session:
+        shares = (
+            await session.execute(
+                select(ConversationShare).where(
+                    ConversationShare.conversation_id == conversation_id
+                )
+            )
+        ).scalars().all()
+    assert shares == []
+
+
+async def test_migration_sql_shape_is_postgresql_compatible() -> None:
+    files = sorted(migrations_module.MIGRATIONS_DIR.glob("*.sql"))
+    assert [path.stem for path in files] == [
+        "0001_initial",
+        "0003_single_owner",
+        "0004_approvals",
+        "0005_memory_lifecycle",
+        "0006_conversation_shares",
+        "0007_approval_expiry",
+    ]
+    scripts = {
+        path.stem: path.read_text(encoding="utf-8") for path in files
+    }
+    approvals = scripts["0004_approvals"]
+    assert "CHECK (status IN ('pending', 'approved', 'denied'))" in approvals
+    assert "REFERENCES people(id)" in approvals
+    assert "CREATE INDEX ix_approvals_action_resource" in approvals
+    assert "expires_at TIMESTAMP WITH TIME ZONE NOT NULL" in approvals
+    lifecycle = scripts["0005_memory_lifecycle"]
+    for column in ("edited_at", "deleted_at", "archived_at"):
+        assert f"ADD COLUMN {column} TIMESTAMP WITH TIME ZONE" in lifecycle
+    shares = scripts["0006_conversation_shares"]
+    assert "CHECK (access_level IN ('read', 'write'))" in shares
+    assert "CREATE UNIQUE INDEX uq_conversation_shares_active" in shares
+    assert "WHERE revoked_at IS NULL" in shares
+    assert "ON DELETE CASCADE" in shares
+    assert "REFERENCES audit_events(id)" in shares
+    expiry = scripts["0007_approval_expiry"]
+    assert "ADD COLUMN expired_at TIMESTAMP WITH TIME ZONE" in expiry
+    assert "CREATE INDEX ix_approvals_expired_at" in expiry
+    for version, script in scripts.items():
+        for forbidden in (
+            "AUTOINCREMENT",
+            "PRAGMA",
+            "IFNULL",
+            "INSERT OR REPLACE",
+        ):
+            assert forbidden not in script, (version, forbidden)
+        statements = migrations_module._statements(script)
+        assert statements
+        assert all(statement.strip() for statement in statements)
+
+
+async def test_audit_guard_version_order_precedes_later_migrations(database) -> None:
+    async with database.engine.connect() as connection:
+        rows = await connection.execute(
+            text("SELECT version FROM schema_migrations ORDER BY version")
+        )
+        versions = [row[0] for row in rows]
+    assert versions.index("0002_audit_append_only") < versions.index(
+        "0003_single_owner"
+    )
+    assert versions.index("0002_audit_append_only") < versions.index(
+        "0004_approvals"
+    )
+    assert versions.index("0004_approvals") < versions.index(
+        "0007_approval_expiry"
+    )

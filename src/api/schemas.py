@@ -47,6 +47,14 @@ class MessageOut(BaseModel):
     source: str
     observed_at: datetime
     created_at: datetime
+    edited_at: datetime | None = None
+    archived_at: datetime | None = None
+
+
+class MemoryMessageUpdate(BaseModel):
+    content: str | None = Field(default=None, min_length=1, max_length=100_000)
+    provenance: Literal["stated", "inferred", "disputed", "imported"] | None = None
+    source: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class SummaryOut(BaseModel):
@@ -150,3 +158,80 @@ class ExternalIdentityOut(BaseModel):
     external_id: str
     linked_by_person_id: str | None
     linked_at: datetime
+
+
+class ConversationShareCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    access_level: Literal["read", "write"] = "read"
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ConversationShareRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ConversationShareOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    conversation_id: str
+    shared_with_person_id: str
+    access_level: str
+    created_by_person_id: str
+    reason: str
+    created_at: datetime
+    revoked_at: datetime | None
+    revoked_by_person_id: str | None
+    revocation_reason: str | None
+
+
+class ApprovalCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: str = Field(min_length=1, max_length=128)
+    resource: str = Field(min_length=1, max_length=256)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ApprovalDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ApprovalOut(BaseModel):
+    id: str
+    requested_by_person_id: str
+    action: str
+    resource: str
+    parameters: dict[str, Any]
+    reason: str
+    status: str
+    created_at: datetime
+    expires_at: datetime
+    decided_at: datetime | None
+    decided_by_person_id: str | None
+    decision_reason: str | None
+    consumed_at: datetime | None
+    expired_at: datetime | None = None
+
+
+class ActionAuthorize(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["terminal", "external_message"]
+    target: str | None = Field(default=None, min_length=1, max_length=256)
+    channel: str | None = Field(default=None, min_length=1, max_length=64)
+    recipient: str | None = Field(default=None, min_length=1, max_length=256)
+    command_hash: str | None = Field(default=None, min_length=1, max_length=128)
+    content_hash: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ActionAuthorizedOut(BaseModel):
+    authorized: bool
+    action: str
+    resource: str

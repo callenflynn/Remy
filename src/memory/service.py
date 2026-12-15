@@ -1,17 +1,26 @@
+import hashlib
+
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.audit import AuditUnavailable, add_audit_event
 from src.api.errors import InvalidRequest, ResourceNotFound
-from src.api.models import Conversation, Message, new_id, utc_now
+from src.api.models import (
+    Conversation,
+    ConversationShare,
+    Message,
+    Person,
+    new_id,
+    utc_now,
+)
 from src.api.policy import (
     PolicyUnavailable,
     authorize_memory_collection,
     authorize_memory_read,
     authorize_memory_write,
 )
-from src.api.security import Principal
+from src.api.security import Principal, TrustRank
 
 
 class MemoryUnavailable(RuntimeError):
@@ -24,6 +33,45 @@ class MemoryNotFound(ResourceNotFound):
 
 VALID_MEMORY_ROLES = frozenset({"user", "assistant", "system"})
 VALID_PROVENANCE = frozenset({"stated", "inferred", "disputed", "imported"})
+VALID_SHARE_ACCESS = frozenset({"read", "write"})
+
+
+def _clean_title(title: str) -> str:
+    clean = title.strip() if isinstance(title, str) else ""
+    if not clean or len(clean) > 200:
+        raise InvalidRequest("Conversation title must be between 1 and 200 characters.")
+    return clean
+
+
+def _normalize_role(role: str) -> str:
+    if not isinstance(role, str) or role not in VALID_MEMORY_ROLES:
+        raise InvalidRequest("Memory message role is invalid.")
+    return role
+
+
+def _validate_content(content: str) -> str:
+    if not isinstance(content, str) or not content.strip() or len(content) > 100_000:
+        raise InvalidRequest(
+            "Memory message content must be between 1 and 100000 characters."
+        )
+    return content
+
+
+def _validate_provenance(provenance: str) -> str:
+    if not isinstance(provenance, str) or provenance not in VALID_PROVENANCE:
+        raise InvalidRequest("Memory provenance is invalid.")
+    return provenance
+
+
+def _clean_source(source: str) -> str:
+    clean = source.strip() if isinstance(source, str) else ""
+    if not clean or len(clean) > 64:
+        raise InvalidRequest("Memory source must be between 1 and 64 characters.")
+    return clean
+
+
+def _content_sha256(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
 class MemoryService:
@@ -44,19 +92,79 @@ class MemoryService:
             raise MemoryNotFound("Conversation not found.")
         return conversation
 
-    async def _load_messages(
-        self, session: AsyncSession, conversation_id: str
-    ) -> list[Message]:
+    async def _load_message(
+        self, session: AsyncSession, conversation_id: str, message_id: str
+    ) -> Message:
         try:
             result = await session.execute(
+                select(Message).where(
+                    Message.id == message_id,
+                    Message.conversation_id == conversation_id,
+                    Message.deleted_at.is_(None),
+                )
+            )
+            message = result.scalar_one_or_none()
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise MemoryUnavailable("Memory storage is unavailable.") from exc
+        if message is None:
+            raise MemoryNotFound("Message not found.")
+        return message
+
+    async def _load_messages(
+        self,
+        session: AsyncSession,
+        conversation_id: str,
+        *,
+        include_archived: bool = False,
+    ) -> list[Message]:
+        try:
+            statement = (
                 select(Message)
-                .where(Message.conversation_id == conversation_id)
+                .where(
+                    Message.conversation_id == conversation_id,
+                    Message.deleted_at.is_(None),
+                )
                 .order_by(Message.created_at, Message.id)
             )
+            if not include_archived:
+                statement = statement.where(Message.archived_at.is_(None))
+            result = await session.execute(statement)
             return list(result.scalars())
         except SQLAlchemyError as exc:
             await session.rollback()
             raise MemoryUnavailable("Memory storage is unavailable.") from exc
+
+    async def _commit_message_mutation(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        message: Message,
+        *,
+        action: str,
+        reason: str,
+        metadata: dict[str, object],
+    ) -> Message:
+        try:
+            await session.flush()
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action=action,
+                decision="allowed",
+                resource=f"message:{message.id}",
+                reason=reason,
+                metadata=metadata,
+            )
+            await session.commit()
+            await session.refresh(message)
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise MemoryUnavailable("Memory storage is unavailable.") from exc
+        return message
 
     async def create_conversation(
         self,
@@ -70,11 +178,7 @@ class MemoryService:
             person_id=principal.person_id,
             action="memory.create",
         )
-        clean_title = title.strip() if isinstance(title, str) else ""
-        if not clean_title or len(clean_title) > 200:
-            raise InvalidRequest(
-                "Conversation title must be between 1 and 200 characters."
-            )
+        clean_title = _clean_title(title)
         now = utc_now()
         conversation = Conversation(
             id=new_id(),
@@ -132,21 +236,9 @@ class MemoryService:
         )
         if normalized_role is None:
             raise InvalidRequest("Memory message role is invalid.")
-        if (
-            not isinstance(content, str)
-            or not content.strip()
-            or len(content) > 100_000
-        ):
-            raise InvalidRequest(
-                "Memory message content must be between 1 and 100000 characters."
-            )
-        if not isinstance(provenance, str) or provenance not in VALID_PROVENANCE:
-            raise InvalidRequest("Memory provenance is invalid.")
-        clean_source = source.strip() if isinstance(source, str) else ""
-        if not clean_source or len(clean_source) > 64:
-            raise InvalidRequest(
-                "Memory source must be between 1 and 64 characters."
-            )
+        validated_content = _validate_content(content)
+        validated_provenance = _validate_provenance(provenance)
+        clean_source = _clean_source(source)
         await self._load_conversation(session, conversation_id)
         now = utc_now()
         message = Message(
@@ -154,8 +246,8 @@ class MemoryService:
             conversation_id=conversation_id,
             actor_person_id=principal.person_id,
             role=normalized_role,
-            content=content,
-            provenance=provenance,
+            content=validated_content,
+            provenance=validated_provenance,
             source=clean_source,
             observed_at=now,
             created_at=now,
@@ -189,6 +281,156 @@ class MemoryService:
             raise MemoryUnavailable("Memory storage is unavailable.") from exc
         return message
 
+    async def correct_message(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        conversation_id: str,
+        message_id: str,
+        *,
+        content: str | None = None,
+        provenance: str | None = None,
+        source: str | None = None,
+    ) -> Message:
+        await authorize_memory_write(
+            session,
+            principal,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            action="memory.correct",
+        )
+        if content is None and provenance is None and source is None:
+            raise InvalidRequest("No message changes were supplied.")
+        changed: list[str] = []
+        new_content = _validate_content(content) if content is not None else None
+        new_provenance = (
+            _validate_provenance(provenance) if provenance is not None else None
+        )
+        new_source = _clean_source(source) if source is not None else None
+        message = await self._load_message(session, conversation_id, message_id)
+        previous_provenance = message.provenance
+        previous_source = message.source
+        previous_content_hash = _content_sha256(message.content)
+        if new_content is not None:
+            message.content = new_content
+            changed.append("content")
+        if new_provenance is not None:
+            message.provenance = new_provenance
+            changed.append("provenance")
+        if new_source is not None:
+            message.source = new_source
+            changed.append("source")
+        message.edited_at = utc_now()
+        return await self._commit_message_mutation(
+            session,
+            principal,
+            message,
+            action="memory.message.correct",
+            reason="Authorized memory message correction.",
+            metadata={
+                "message_id": message.id,
+                "conversation_id": message.conversation_id,
+                "actor_person_id": principal.person_id,
+                "changed": changed,
+                "previous_provenance": previous_provenance,
+                "previous_source": previous_source,
+                "provenance": message.provenance,
+                "source": message.source,
+                "content_sha256_before": previous_content_hash,
+                "content_sha256_after": _content_sha256(message.content),
+            },
+        )
+
+    async def delete_message(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        conversation_id: str,
+        message_id: str,
+    ) -> Message:
+        await authorize_memory_write(
+            session,
+            principal,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            action="memory.delete",
+        )
+        message = await self._load_message(session, conversation_id, message_id)
+        message.deleted_at = utc_now()
+        return await self._commit_message_mutation(
+            session,
+            principal,
+            message,
+            action="memory.message.delete",
+            reason="Authorized memory message deletion.",
+            metadata={
+                "message_id": message.id,
+                "conversation_id": message.conversation_id,
+                "actor_person_id": principal.person_id,
+            },
+        )
+
+    async def archive_message(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        conversation_id: str,
+        message_id: str,
+    ) -> Message:
+        await authorize_memory_write(
+            session,
+            principal,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            action="memory.archive",
+        )
+        message = await self._load_message(session, conversation_id, message_id)
+        if message.archived_at is None:
+            message.archived_at = utc_now()
+        return await self._commit_message_mutation(
+            session,
+            principal,
+            message,
+            action="memory.message.archive",
+            reason="Authorized memory message archive.",
+            metadata={
+                "message_id": message.id,
+                "conversation_id": message.conversation_id,
+                "actor_person_id": principal.person_id,
+            },
+        )
+
+    async def restore_message(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        conversation_id: str,
+        message_id: str,
+    ) -> Message:
+        await authorize_memory_write(
+            session,
+            principal,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            action="memory.restore",
+        )
+        message = await self._load_message(session, conversation_id, message_id)
+        if message.archived_at is None:
+            raise InvalidRequest("Message is not archived.")
+        message.archived_at = None
+        return await self._commit_message_mutation(
+            session,
+            principal,
+            message,
+            action="memory.message.restore",
+            reason="Authorized memory message restore.",
+            metadata={
+                "message_id": message.id,
+                "conversation_id": message.conversation_id,
+                "actor_person_id": principal.person_id,
+            },
+        )
+
     async def get_conversation(
         self,
         session: AsyncSession,
@@ -205,10 +447,14 @@ class MemoryService:
         session: AsyncSession,
         principal: Principal,
         conversation_id: str,
+        *,
+        include_archived: bool = False,
     ) -> list[Message]:
         await authorize_memory_read(session, principal, conversation_id)
         await self._load_conversation(session, conversation_id)
-        return await self._load_messages(session, conversation_id)
+        return await self._load_messages(
+            session, conversation_id, include_archived=include_archived
+        )
 
     async def list_conversations(
         self, session: AsyncSession, principal: Principal
@@ -243,6 +489,7 @@ class MemoryService:
         query: str,
         *,
         conversation_id: str | None = None,
+        include_archived: bool = False,
     ) -> list[Message]:
         query_text = query.strip()
         allowed_ids: list[str] | None
@@ -274,9 +521,14 @@ class MemoryService:
         try:
             statement = (
                 select(Message)
-                .where(Message.content.contains(query_text, autoescape=True))
+                .where(
+                    Message.content.contains(query_text, autoescape=True),
+                    Message.deleted_at.is_(None),
+                )
                 .order_by(Message.created_at, Message.id)
             )
+            if not include_archived:
+                statement = statement.where(Message.archived_at.is_(None))
             if allowed_ids is not None:
                 statement = statement.where(Message.conversation_id.in_(allowed_ids))
             result = await session.execute(statement)
@@ -311,10 +563,175 @@ class MemoryService:
         session: AsyncSession,
         principal: Principal,
         conversation_id: str,
+        *,
+        include_archived: bool = False,
     ) -> dict[str, object]:
         await authorize_memory_read(
             session, principal, conversation_id, action="memory.export"
         )
         conversation = await self._load_conversation(session, conversation_id)
-        messages = await self._load_messages(session, conversation_id)
+        messages = await self._load_messages(
+            session, conversation_id, include_archived=include_archived
+        )
         return {"conversation": conversation, "messages": messages}
+
+    async def _load_configured_owner(self, session: AsyncSession) -> Person:
+        try:
+            result = await session.execute(
+                select(Person).where(
+                    Person.trust_rank == int(TrustRank.OWNER),
+                    Person.is_active.is_(True),
+                    Person.revoked_at.is_(None),
+                )
+            )
+            owner = result.scalar_one_or_none()
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise MemoryUnavailable("Memory storage is unavailable.") from exc
+        if owner is None:
+            raise PolicyUnavailable("No active owner is configured for sharing.")
+        return owner
+
+    async def share_conversation(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        conversation_id: str,
+        *,
+        access_level: str,
+        reason: str,
+    ) -> ConversationShare:
+        await authorize_memory_write(
+            session,
+            principal,
+            conversation_id=conversation_id,
+            require_conversation_owner=True,
+            action="memory.share.authorize",
+        )
+        if access_level not in VALID_SHARE_ACCESS:
+            raise InvalidRequest("Share access must be read or write.")
+        clean_reason = reason.strip() if isinstance(reason, str) else ""
+        if not clean_reason or len(clean_reason) > 500:
+            raise InvalidRequest("A share reason is required.")
+        await self._load_conversation(session, conversation_id)
+        owner = await self._load_configured_owner(session)
+        if owner.id == principal.person_id:
+            raise InvalidRequest("Owner already owns this conversation.")
+        try:
+            existing_result = await session.execute(
+                select(ConversationShare).where(
+                    ConversationShare.conversation_id == conversation_id,
+                    ConversationShare.shared_with_person_id == owner.id,
+                    ConversationShare.revoked_at.is_(None),
+                )
+            )
+            existing = existing_result.scalar_one_or_none()
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise MemoryUnavailable("Memory storage is unavailable.") from exc
+        if existing is not None:
+            raise InvalidRequest("Conversation is already shared with the owner.")
+        share = ConversationShare(
+            id=new_id(),
+            conversation_id=conversation_id,
+            shared_with_person_id=owner.id,
+            access_level=access_level,
+            created_by_person_id=principal.person_id,
+            reason=clean_reason,
+            created_at=utc_now(),
+        )
+        try:
+            session.add(share)
+            await session.flush()
+            event = await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="conversation.share",
+                decision="allowed",
+                resource=f"conversation_share:{share.id}",
+                reason=clean_reason,
+                metadata={
+                    "share_id": share.id,
+                    "conversation_id": share.conversation_id,
+                    "shared_with_person_id": share.shared_with_person_id,
+                    "access_level": share.access_level,
+                    "created_by_person_id": share.created_by_person_id,
+                },
+            )
+            share.created_audit_event_id = event.id
+            await session.commit()
+            await session.refresh(share)
+        except IntegrityError as exc:
+            await session.rollback()
+            raise InvalidRequest("Conversation is already shared with the owner.") from exc
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise MemoryUnavailable("Memory storage is unavailable.") from exc
+        return share
+
+    async def revoke_conversation_share(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        conversation_id: str,
+        share_id: str,
+        *,
+        reason: str,
+    ) -> ConversationShare:
+        await authorize_memory_write(
+            session,
+            principal,
+            conversation_id=conversation_id,
+            require_conversation_owner=True,
+            action="memory.share.revoke.authorize",
+        )
+        clean_reason = reason.strip() if isinstance(reason, str) else ""
+        if not clean_reason or len(clean_reason) > 500:
+            raise InvalidRequest("A revocation reason is required.")
+        try:
+            result = await session.execute(
+                select(ConversationShare).where(
+                    ConversationShare.id == share_id,
+                    ConversationShare.conversation_id == conversation_id,
+                    ConversationShare.revoked_at.is_(None),
+                )
+            )
+            share = result.scalar_one_or_none()
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise MemoryUnavailable("Memory storage is unavailable.") from exc
+        if share is None:
+            raise ResourceNotFound("Conversation share not found.")
+        share.revoked_at = utc_now()
+        share.revoked_by_person_id = principal.person_id
+        share.revocation_reason = clean_reason
+        try:
+            await session.flush()
+            event = await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="conversation.share.revoke",
+                decision="allowed",
+                resource=f"conversation_share:{share.id}",
+                reason=clean_reason,
+                metadata={
+                    "share_id": share.id,
+                    "conversation_id": share.conversation_id,
+                    "shared_with_person_id": share.shared_with_person_id,
+                    "access_level": share.access_level,
+                    "revoked_by_person_id": principal.person_id,
+                },
+            )
+            share.revoked_audit_event_id = event.id
+            await session.commit()
+            await session.refresh(share)
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise MemoryUnavailable("Memory storage is unavailable.") from exc
+        return share

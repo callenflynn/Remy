@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     direct_base_url: str | None = None
     provider_api_key: str | None = None
     provider_model: str | None = None
+    approval_ttl_seconds: int = 900
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

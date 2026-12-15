@@ -46,6 +46,7 @@ class Capability(str, Enum):
     GRANT_MANAGE = "grant:manage"
     RANK_CHANGE = "rank:change"
     IDENTITY_MANAGE = "identity:manage"
+    APPROVAL_MANAGE = "approval:manage"
 
 
 OWNER_ONLY_CAPABILITIES: frozenset[Capability] = frozenset(
@@ -54,6 +55,7 @@ OWNER_ONLY_CAPABILITIES: frozenset[Capability] = frozenset(
         Capability.GRANT_MANAGE,
         Capability.RANK_CHANGE,
         Capability.IDENTITY_MANAGE,
+        Capability.APPROVAL_MANAGE,
     }
 )
 

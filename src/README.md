@@ -4,12 +4,12 @@ This directory is the first application slice described in the `Remy design` doc
 
 ## Shape
 
-- `api/`: FastAPI application, authenticated SSE chat route, identity and trust-policy enforcement, owner administration routes, settings, database session, migration runner, and persistence models.
+- `api/`: FastAPI application, authenticated SSE chat route, identity and trust-policy enforcement, owner administration routes, persistent approvals with exact action/resource/parameter binding, expiry, audited decisions and atomic single-use consumption, `POST /v1/actions/authorize`, settings, database session, migration runner, and persistence models.
 - `gateway/`: OpenAI-compatible provider boundary for OmniRoute or a direct endpoint.
-- `memory/`: authorized persistence and retrieval boundary for conversations and messages, including scoped grants and provenance.
+- `memory/`: authorized persistence and retrieval boundary for conversations and messages, including scoped grants, provenance, correction/deletion/archive/restore, and explicit owner-bound conversation sharing. Archived messages are hidden by default on list, search, summary, and export; `include_archived=true` is available on list, search, and export after normal authorization. Shares are created by the conversation owner for the active owner, do not expire automatically, and end immediately on share revocation, creator demotion, or creator revocation.
 - `worker/`: Celery application for bounded background tasks.
-- `runtime/`: explicit interface for an authorized VM bridge. No host execution is hidden here.
-- `connectors/`: connector interfaces for Discord and Telegram. Credentials and event loops are not wired yet.
+- `runtime/`: explicit interface for an authorized VM bridge. No host execution is hidden here, and no executor is wired yet.
+- `connectors/`: connector interfaces for Discord and Telegram. Credentials, authorization wiring, and event loops are not wired yet.
 - `web/`: Next.js App Router chat shell with multiple local sessions and SSE consumption.
 
 ## Local start
