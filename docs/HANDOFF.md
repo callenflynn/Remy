@@ -31,6 +31,14 @@ The normal editable dependency resolution at the pinned commit has an upstream c
 
 The API smoke used a temporary strong local `API_SERVER_KEY`; no credential was written to the repository. The separate ports matter because the gateway listener and API server cannot bind the same address.
 
+## Stripping log
+
+### Candidate 1: `src/core/apps/`
+
+Removed the upstream desktop, bootstrap-installer, shared frontend, and documentation workspace. The backend import scan found no runtime `from apps` or `import apps` dependency; remaining references were build scripts and documentation tooling owned by the removed workspace.
+
+The post-removal checks all passed. `python3 -m compileall -q src/core` passed, the broad import closure passed for the ten baseline modules, the gateway started in a fresh temporary home, authenticated `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`, and authenticated `POST /v1/chat/completions` returned HTTP 200 with the expected unconfigured-provider error `Codex Responses stream did not emit a terminal response` and `hermes.failed=true`.
+
 ## Next stripping procedure
 
 Before removing any group, inspect its imports and tests. Remove only one candidate group at a time, beginning with clearly removable UI or documentation groups such as `apps/`, `web/`, `ui-tui/`, or an upstream `website/` directory, while preserving Remy's separate `website/` landing page. Keep `pm/`, `hermes_platform/`, `hermes_secret_port/`, `speech/`, `tui_gateway/`, and `bots/` until import and startup evidence proves they are unnecessary.
