@@ -1,0 +1,42 @@
+# Remy Hermes migration handoff
+
+## Current phase
+
+Phase 1 is complete: the full, unmodified Hermes baseline is vendored and smoke-tested. No Hermes source has been removed or modified. The next phase may remove one candidate group at a time, with the same checks repeated after each group.
+
+## Baseline contents
+
+The repository contains the full Hermes Agent tree at commit `1b8780fa5f9c33c4315534287ebe7301d225acf9` under `src/core/`. Its internal root layout is preserved because Hermes imports packages such as `agent`, `gateway`, `tools`, `persistence`, `hermes_cli`, `hermes_agent`, `terminal_backends`, `providers`, `plugins`, and `skills` as top-level modules. The upstream MIT license remains at `src/core/LICENSE`; attribution is also recorded in the root `NOTICE` and `src/core/UPSTREAM.md`.
+
+The full `Remy design` Google Doc, including nested tabs, is exported to `docs/DESIGN.md`. The supplied binding ruleset is in `RULES.md`. The existing Astro landing page and the existing Remy scaffold remain untouched.
+
+## Supported baseline environment
+
+Hermes's current dependency metadata gates most runtime dependencies behind Python 3.14, so the supported baseline uses Python 3.14.10 in `.venv-hermes314/`. The sandbox system Python is 3.12.3 and is not used for the Hermes runtime.
+
+The normal editable dependency resolution at the pinned commit has an upstream conflict: `browser-harness==0.1.13` requires `pillow==12.3.0`, while Hermes pins `pillow==13.0.0`. To avoid changing upstream metadata, the baseline was installed editable with `--no-deps`, followed by a manually selected core/API dependency set. This is recorded as an upstream packaging issue and not as a Remy source modification.
+
+## Checks completed
+
+| Check | Result |
+|---|---|
+| `python3 -m compileall -q src/core` | Passed for the complete vendored tree. |
+| Broad import closure under `PYTHONPATH=src/core` | Passed for `hermes_constants`, `run_agent`, `agent`, `tools`, `gateway`, `persistence`, `hermes_cli`, `hermes_platform`, `hermes_secret_port`, and `pm`. |
+| `hermes --help` | Passed in the baseline environment. |
+| `hermes gateway --help` and `hermes gateway run --help` | Passed. |
+| `hermes serve --help` | Passed; Hermes identifies it as the legacy headless backend command and recommends the gateway. |
+| Gateway startup | Passed in an isolated temporary `HERMES_HOME`, using `hermes gateway run --listen 127.0.0.1:18778 --force --external-supervisor`. The API server used separate loopback port `18779`. |
+| Authenticated API health | Passed: `GET /health` returned `{"status":"ok","platform":"hermes-agent","version":"unknown"}`. |
+| API chat smoke request | The authenticated `POST /v1/chat/completions` route returned HTTP 200 and an explicit failed completion. With no usable provider configuration, Hermes reported `Codex Responses stream did not emit a terminal response` and marked the response `hermes.completed=false`, `hermes.failed=true`, and `error_code=agent_error`. This is the expected honest baseline failure, not a successful model response. |
+
+The API smoke used a temporary strong local `API_SERVER_KEY`; no credential was written to the repository. The separate ports matter because the gateway listener and API server cannot bind the same address.
+
+## Next stripping procedure
+
+Before removing any group, inspect its imports and tests. Remove only one candidate group at a time, beginning with clearly removable UI or documentation groups such as `apps/`, `web/`, `ui-tui/`, or an upstream `website/` directory, while preserving Remy's separate `website/` landing page. Keep `pm/`, `hermes_platform/`, `hermes_secret_port/`, `speech/`, `tui_gateway/`, and `bots/` until import and startup evidence proves they are unnecessary.
+
+After every candidate removal, rerun the compile/import checks, start the gateway in a fresh temporary home, probe authenticated `/health`, and issue one authenticated `/v1/chat/completions` request. Record the removed path, test result, and any honest provider failure in this file. Do not begin Remy branding, one-profile changes, or trust-rank enforcement until the stripping phase is complete.
+
+## User-owned files intentionally left alone
+
+The existing Astro landing page under `website/` was not changed. The existing Remy scaffold under `src/api`, `src/connectors`, `src/memory`, `src/runtime`, `src/worker`, and `src/web` was not changed. Remy-specific implementation remains separate from the vendored Hermes source.
