@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     provider_api_key: str | None = None
     provider_model: str | None = None
     approval_ttl_seconds: int = 900
+    image_provider_api_key: str | None = None
+    image_provider_base_url: str | None = None
+    image_provider_model: str | None = None
+    image_provider_timeout_seconds: float = 60.0
+    artifact_storage_dir: str = ".remy-artifacts"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

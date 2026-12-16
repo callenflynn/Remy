@@ -11,6 +11,9 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     conversation_id: str | None = None
+    request_id: str | None = Field(
+        default=None, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$"
+    )
     messages: list[ChatMessage] = Field(min_length=1, max_length=100)
 
 
@@ -391,3 +394,67 @@ class ActionSpecOut(BaseModel):
     required_parameters: list[str]
     approval_required: bool
     side_effects: str
+
+
+class ArtifactCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    conversation_id: str = Field(min_length=1, max_length=36)
+    artifact_type: Literal["chart", "table", "image", "code", "file", "text", "markdown"]
+    title: str = Field(min_length=1, max_length=200)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    source_message_id: str | None = Field(default=None, max_length=36)
+    provenance: str = Field(default="chat", min_length=1, max_length=64)
+    alt_text: str | None = Field(default=None, max_length=500)
+    request_id: str | None = Field(
+        default=None, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$"
+    )
+
+
+class ArtifactOut(BaseModel):
+    id: str
+    owner_person_id: str
+    conversation_id: str
+    source_message_id: str | None = None
+    artifact_type: str
+    title: str
+    payload: dict[str, Any]
+    provenance: str
+    status: str
+    error_code: str | None = None
+    error_message: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    alt_text: str | None = None
+    content_url: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ArtifactExportOut(ArtifactOut):
+    exported_at: datetime
+
+
+class ProviderStateOut(BaseModel):
+    configured: bool
+    provider: str | None = None
+    model: str | None = None
+
+
+class ProviderStatusOut(BaseModel):
+    chat: ProviderStateOut
+    images: ProviderStateOut
+
+
+class PersonStatusOut(BaseModel):
+    id: str
+    subject_id: str
+    trust_rank: int
+    is_owner: bool
+    capabilities: list[str]
+    is_delegated: bool
+
+
+class MeOut(BaseModel):
+    person: PersonStatusOut
+    providers: ProviderStatusOut

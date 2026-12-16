@@ -11,6 +11,6 @@
 *.egg-info/
 __pycache__/
 .pytest_cache/
-.ruff_cache/
-.next/
+.ruff_cache/.next/
 node_modules/
+.remy-artifacts/

@@ -2,11 +2,12 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from src.api.artifacts import ArtifactNotFound, ArtifactUnavailable
 from src.api.audit import AuditUnavailable
 from src.api.config import get_settings
 from src.api.errors import InvalidRequest, ResourceNotFound
 from src.api.policy import PolicyDenied, PolicyUnavailable
-from src.api.routes import admin, approvals, chat, health, memory, memory_agent
+from src.api.routes import admin, approvals, artifacts, chat, health, memory, memory_agent, status
 from src.api.security import IdentityRejected, IdentityUnavailable
 from src.memory.service import MemoryNotFound, MemoryUnavailable
 
@@ -56,6 +57,20 @@ async def audit_unavailable_handler(request: Request, exc: AuditUnavailable) -> 
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
+@app.exception_handler(ArtifactUnavailable)
+async def artifact_unavailable_handler(
+    request: Request, exc: ArtifactUnavailable
+) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(ArtifactNotFound)
+async def artifact_not_found_handler(
+    request: Request, exc: ArtifactNotFound
+) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
 @app.exception_handler(MemoryNotFound)
 async def memory_not_found_handler(
     request: Request, exc: MemoryNotFound
@@ -82,5 +97,7 @@ app.include_router(health.router)
 app.include_router(chat.router)
 app.include_router(memory.router)
 app.include_router(memory_agent.router)
+app.include_router(artifacts.router)
+app.include_router(status.router)
 app.include_router(approvals.router)
 app.include_router(admin.router)
