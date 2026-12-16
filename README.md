@@ -10,7 +10,7 @@
     width="250"
   />
 </p>
-# Remy
+
 a better assistant
 
 
