@@ -18,18 +18,10 @@ This directory contains the Remy application code. It is separate from `website/
 See the root [README quick start](../README.md). In short:
 
 ```bash
-cp .env.example .env
-docker compose up -d
-python3 -m venv .venv
-.venv/bin/pip install -e '.[dev,hermes]'
-PYTHONPATH=. .venv/bin/python -m src.api.migrations
-PYTHONPATH=. .venv/bin/uvicorn src.api.main:app --reload --port 8000
-PYTHONPATH=. .venv/bin/celery -A src.worker.celery_app:celery_app worker -B --loglevel=INFO
-npm ci
-npm run dev:web
+./run.sh
 ```
 
-`src.api.migrations` applies the versioned SQL files in `migrations/` in order and installs the append-only audit trigger as reserved version `0002_audit_append_only`. It does not use SQLAlchemy `create_all`. Current migrations are `0001_initial` through `0015_cron_jobs` (`0002_audit_append_only` is installed in code). The migration command also bootstraps the configured owner login when `REMY_OWNER_PASSWORD` is set and no credential exists yet.
+`run.sh` applies the versioned SQL files in `migrations/` in order and installs the append-only audit trigger as reserved version `0002_audit_append_only`. It does not use SQLAlchemy `create_all`. Current migrations are `0001_initial` through `0015_cron_jobs` (`0002_audit_append_only` is installed in code). First launch onboarding creates the owner credential and writes local provider settings; Redis and Celery are optional and are not needed for the API/web experience.
 
 ## Authentication and identity
 

@@ -23,6 +23,7 @@ import type {
   PersonStatus,
   ProviderStatus,
   SSEEvent,
+  SetupInput,
 } from "../lib/types";
 import {
   UIMessage,
@@ -245,7 +246,10 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [authRequired, setAuthRequired] = useState(false);
+  const [setupRequired, setSetupRequired] = useState(false);
   const [authGateError, setAuthGateError] = useState<string | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [setupSubmitting, setSetupSubmitting] = useState(false);
   const [appError, setAppError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Record<string, SessionState>>({});
   const sessionsRef = useRef(sessions);
@@ -266,6 +270,15 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   );
   const [authUsername, setAuthUsername] = useState("");
   const [authPassword, setAuthPassword] = useState("");
+  const [setupForm, setSetupForm] = useState<SetupInput>({
+    agent_name: "the agent",
+    username: "",
+    password: "",
+    provider_api_key: "",
+    provider_model: "",
+    provider_base_url: "",
+  });
+  const [setupPasswordConfirmation, setSetupPasswordConfirmation] = useState("");
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
   const mountedRef = useRef(true);
 
@@ -433,6 +446,16 @@ export function RemyApp({ api }: { api?: ApiClient }) {
       setAppError(null);
       setAuthRequired(false);
       try {
+        const status = await apiClient.getSetupStatus();
+        if (!mountedRef.current) return;
+        setSetupRequired(status.setup_required);
+        if (status.setup_required) {
+          setSetupForm((previous) => ({
+            ...previous,
+            agent_name: status.agent_name || previous.agent_name,
+          }));
+          return;
+        }
         const meResponse = await apiClient.getMe();
         if (!mountedRef.current) return;
         setMe(meResponse);
@@ -1109,6 +1132,27 @@ export function RemyApp({ api }: { api?: ApiClient }) {
     }
   }
 
+  async function handleSetupSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (setupForm.password.length < 12 || setupForm.password !== setupPasswordConfirmation) {
+      setSetupError("Use the same password twice; it must be at least 12 characters.");
+      return;
+    }
+    setSetupSubmitting(true);
+    setSetupError(null);
+    try {
+      await client.completeSetup(setupForm);
+      handleAgentNameChange(setupForm.agent_name.trim());
+      setSetupRequired(false);
+      setSetupPasswordConfirmation("");
+      await loadWorkspace(client);
+    } catch (caught) {
+      setSetupError(safeMessage(caught, "Setup could not be completed."));
+    } finally {
+      if (mountedRef.current) setSetupSubmitting(false);
+    }
+  }
+
   async function handleSignOut() {
     setAppError(null);
     try {
@@ -1141,6 +1185,35 @@ export function RemyApp({ api }: { api?: ApiClient }) {
           !query || session.conversation.title.toLowerCase().includes(query),
       );
   }, [sessions, showArchived, conversationSearch]);
+
+  if (setupRequired) {
+    return (
+      <div className="auth-gate">
+        <form className="auth-card setup-card" onSubmit={handleSetupSubmit}>
+          <p className="eyebrow">First launch</p>
+          <h1>Set up your agent</h1>
+          <p className="muted">Choose the name and login for this local workspace.</p>
+          <label className="field-label" htmlFor="setup-agent-name">Agent name</label>
+          <input id="setup-agent-name" value={setupForm.agent_name} onChange={(event) => setSetupForm({ ...setupForm, agent_name: event.target.value })} required />
+          <label className="field-label" htmlFor="setup-username">Username</label>
+          <input id="setup-username" autoComplete="username" value={setupForm.username} onChange={(event) => setSetupForm({ ...setupForm, username: event.target.value })} required />
+          <label className="field-label" htmlFor="setup-password">Password</label>
+          <input id="setup-password" autoComplete="new-password" type="password" value={setupForm.password} onChange={(event) => setSetupForm({ ...setupForm, password: event.target.value })} required />
+          <label className="field-label" htmlFor="setup-password-confirmation">Confirm password</label>
+          <input id="setup-password-confirmation" autoComplete="new-password" type="password" value={setupPasswordConfirmation} onChange={(event) => setSetupPasswordConfirmation(event.target.value)} required />
+          <p className="muted setup-help">Provider fields are optional. Use a custom OpenAI-compatible endpoint or configure one later.</p>
+          <label className="field-label" htmlFor="setup-provider-key">Provider API key</label>
+          <input id="setup-provider-key" type="password" value={setupForm.provider_api_key} onChange={(event) => setSetupForm({ ...setupForm, provider_api_key: event.target.value })} />
+          <label className="field-label" htmlFor="setup-provider-model">Provider model</label>
+          <input id="setup-provider-model" placeholder="e.g. gpt-4o-mini" value={setupForm.provider_model} onChange={(event) => setSetupForm({ ...setupForm, provider_model: event.target.value })} />
+          <label className="field-label" htmlFor="setup-provider-url">Custom provider endpoint</label>
+          <input id="setup-provider-url" type="url" placeholder="https://provider.example/v1" value={setupForm.provider_base_url} onChange={(event) => setSetupForm({ ...setupForm, provider_base_url: event.target.value })} />
+          {setupError ? <div className="panel-error" role="alert">{setupError}</div> : null}
+          <button className="primary-button" disabled={setupSubmitting || !setupForm.username.trim() || setupForm.password.length < 12} type="submit">{setupSubmitting ? "Setting up…" : "Start using the agent"}</button>
+        </form>
+      </div>
+    );
+  }
 
   if (authRequired) {
     return (

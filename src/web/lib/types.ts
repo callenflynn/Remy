@@ -26,6 +26,21 @@ export interface MeResponse {
   providers: ProviderStatus;
 }
 
+export interface SetupStatus {
+  setup_required: boolean;
+  agent_name: string;
+  provider_configured: boolean;
+}
+
+export interface SetupInput {
+  agent_name: string;
+  username: string;
+  password: string;
+  provider_api_key: string;
+  provider_model: string;
+  provider_base_url: string;
+}
+
 export interface Conversation {
   id: string;
   owner_person_id: string;
@@ -220,6 +235,8 @@ export interface ArtifactStreamInput {
 }
 
 export interface ApiClient {
+  getSetupStatus(): Promise<SetupStatus>;
+  completeSetup(input: SetupInput): Promise<MeResponse>;
   login(username: string, password: string): Promise<MeResponse>;
   logout(): Promise<void>;
   getMe(): Promise<MeResponse>;

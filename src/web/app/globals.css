@@ -986,6 +986,17 @@ textarea {
   padding: 1.4rem;
 }
 
+.setup-card {
+  width: min(100%, 34rem);
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+}
+
+.setup-help {
+  margin: 0.25rem 0 0;
+  font-size: 0.76rem;
+}
+
 /* Responsive layout */
 
 @media (max-width: 1100px) {

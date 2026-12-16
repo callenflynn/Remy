@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_env: str = "development"
-    database_url: str = "postgresql+psycopg://app:app_local_dev@localhost:5432/remy"
+    database_url: str = "sqlite+aiosqlite:///./remy.db"
     redis_url: str = "redis://localhost:6379/0"
     cors_origins: str = "http://localhost:3000"
 
@@ -30,6 +30,7 @@ class Settings(BaseSettings):
 
     # Password login and browser sessions. The owner bootstrap credential is only
     # created when REMY_OWNER_PASSWORD is set; it is never written to logs or audit.
+    remy_agent_name: str = "the agent"
     remy_owner_username: str = "owner"
     remy_owner_password: str | None = None
     remy_session_cookie_name: str = "remy_session"

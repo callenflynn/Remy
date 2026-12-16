@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
+
+if [[ ! -d .venv ]]; then
+  python3 -m venv .venv
+fi
+# Install the editable backend and local runtime extras when this checkout is new.
+if ! .venv/bin/python -c 'import fastapi, aiosqlite' >/dev/null 2>&1; then
+  .venv/bin/python -m pip install --upgrade pip
+  .venv/bin/pip install -e '.[dev,hermes]'
+fi
+
+if [[ ! -f .env ]]; then
+  cp .env.example .env
+  chmod 600 .env
+fi
+
+set -a
+# shellcheck disable=SC1091
+source .env
+set +a
+
+.venv/bin/python -m src.api.migrations
+
+if [[ ! -d node_modules ]]; then
+  npm ci
+fi
+
+cleanup() {
+  local code=$?
+  trap - EXIT INT TERM
+  [[ -n "${WEB_PID:-}" ]] && kill "$WEB_PID" 2>/dev/null || true
+  [[ -n "${API_PID:-}" ]] && kill "$API_PID" 2>/dev/null || true
+  wait 2>/dev/null || true
+  exit "$code"
+}
+trap cleanup EXIT INT TERM
+
+.venv/bin/uvicorn src.api.main:app --host 127.0.0.1 --port 8000 &
+API_PID=$!
+
+for _ in {1..60}; do
+  if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
+    break
+  fi
+  if ! kill -0 "$API_PID" 2>/dev/null; then
+    echo "API failed to start" >&2
+    exit 1
+  fi
+  sleep 0.5
+done
+if ! curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
+  echo "API did not become healthy at http://localhost:8000/health" >&2
+  exit 1
+fi
+
+npm run dev:web -- --hostname 127.0.0.1 --port 3000 &
+WEB_PID=$!
+
+echo "Remy is running at http://localhost:3000"
+echo "Press Ctrl-C to stop the API and web UI."
+wait "$WEB_PID"

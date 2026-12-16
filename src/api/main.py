@@ -17,6 +17,7 @@ from src.api.routes import (
     health,
     memory,
     memory_agent,
+    setup,
     status,
 )
 from src.api.security import IdentityRejected, IdentityUnavailable
@@ -114,3 +115,4 @@ app.include_router(approvals.router)
 app.include_router(admin.router)
 app.include_router(auth.router)
 app.include_router(cron.router)
+app.include_router(setup.router)

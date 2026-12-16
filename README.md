@@ -15,52 +15,17 @@ a better assistant
 
 ## Quick start
 
-Prerequisites: Python 3.11+ (3.12 recommended), Node.js 22, Docker with Compose, and Redis/PostgreSQL from the bundled Compose file.
+Prerequisites: Python 3.11+ (3.12 recommended), Node.js 22, and a network connection for the first dependency install. Docker, PostgreSQL, and Redis are not required for the local web application.
 
-1. Create your local environment file and set secrets:
+```bash
+./run.sh
+```
 
-   ```bash
-   cp .env.example .env
-   ```
+Open <http://localhost:3000>. On the first run, Remy shows onboarding where you choose the agent name, owner username, password, provider credentials, and an optional custom OpenAI-compatible endpoint. The setup is stored in the local `.env` file with restrictive permissions, and application data is stored in `remy.db`.
 
-   Edit `.env` and set at least:
+The launcher creates `.venv`, installs the backend extras, applies migrations, installs the web dependencies, waits for the API health endpoint, and starts the API and web UI. Press Ctrl-C to stop both processes. Redis and Celery remain optional for scheduled background jobs; they are not started by the standalone launcher.
 
-   - `REMY_OWNER_USERNAME` and a strong `REMY_OWNER_PASSWORD` (used to bootstrap the owner login on the first migration run)
-   - `PROVIDER_API_KEY` and `PROVIDER_MODEL` (plus `DIRECT_BASE_URL` or `OMNIROUTE_BASE_URL`) for chat
-   - Optional: `IMAGE_PROVIDER_API_KEY`/`IMAGE_PROVIDER_MODEL`, `DISCORD_BOT_TOKEN`, `TELEGRAM_BOT_TOKEN`, `INCUS_INSTANCE`
-   - Set `REMY_COOKIE_SECURE=true` when serving over HTTPS
-
-2. Start PostgreSQL and Redis:
-
-   ```bash
-   docker compose up -d
-   ```
-
-   If you reused a local PostgreSQL volume created with an older database user, remove it first with `docker compose down -v` and start again.
-
-3. Install Python dependencies, run migrations, and start the API:
-
-   ```bash
-   python3 -m venv .venv
-   .venv/bin/pip install -e '.[dev,hermes]'
-   PYTHONPATH=. .venv/bin/python -m src.api.migrations
-   PYTHONPATH=. .venv/bin/uvicorn src.api.main:app --reload --port 8000
-   ```
-
-4. In a second terminal, start the Celery worker with beat for scheduled cron jobs:
-
-   ```bash
-   PYTHONPATH=. .venv/bin/celery -A src.worker.celery_app:celery_app worker -B --loglevel=INFO
-   ```
-
-5. In a third terminal, install and start the web app:
-
-   ```bash
-   npm ci
-   npm run dev:web
-   ```
-
-Open <http://localhost:3000> and sign in with the owner username and password from `.env`. The owner login is created only when no credential exists yet; change it later through `PUT /v1/people/{person_id}/credentials` as the owner.
+To configure an existing installation manually, edit `.env` and set `PROVIDER_API_KEY`, `PROVIDER_MODEL`, and either `DIRECT_BASE_URL` or `OMNIROUTE_BASE_URL`.
 
 ## Tests
 

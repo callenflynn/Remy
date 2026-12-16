@@ -13,6 +13,8 @@ import type {
   MessageRecord,
   PersonStatus,
   ProviderStatus,
+  SetupInput,
+  SetupStatus,
 } from "../lib/types";
 
 export const ownerPerson: PersonStatus = {
@@ -203,12 +205,14 @@ export interface MockApiOptions {
   retryResult?: (artifact: Artifact) => Artifact;
   unauthenticated?: boolean;
   login?: ApiClient["login"];
+  setupRequired?: boolean;
 }
 
 export function createMockApi(options: MockApiOptions = {}): { api: ApiClient } {
   let counter = 0;
   let signedIn = !options.unauthenticated;
   const me = options.me ?? makeMe();
+  let setupRequired = options.setupRequired ?? false;
   const personId = me.person.id;
   let conversations = [...(options.conversations ?? [])];
   const messages: Record<string, MessageRecord[]> = { ...(options.messages ?? {}) };
@@ -245,6 +249,16 @@ export function createMockApi(options: MockApiOptions = {}): { api: ApiClient } 
   }
 
   const api: ApiClient = {
+    getSetupStatus: vi.fn(async (): Promise<SetupStatus> => ({
+      setup_required: setupRequired,
+      agent_name: "the agent",
+      provider_configured: me.providers.chat.configured,
+    })),
+    completeSetup: vi.fn(async (_input: SetupInput) => {
+      setupRequired = false;
+      signedIn = true;
+      return me;
+    }),
     login: vi.fn(async (username: string, password: string) => {
       if (options.login) {
         const result = await options.login(username, password);

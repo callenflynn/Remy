@@ -11,6 +11,8 @@ import type {
   MemoryUpdateInput,
   MessageRecord,
   SSEEvent,
+  SetupInput,
+  SetupStatus,
 } from "./types";
 
 export class ApiError extends Error {
@@ -189,6 +191,18 @@ export class RemyApi implements ApiClient {
       throw new ApiError(response.status, await errorDetail(response));
     }
     await consumeSSE(response, onEvent);
+  }
+
+  getSetupStatus(): Promise<SetupStatus> {
+    return this.request<SetupStatus>("/v1/setup/status");
+  }
+
+  completeSetup(input: SetupInput): Promise<MeResponse> {
+    return this.request<MeResponse>("/v1/setup/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
   }
 
   login(username: string, password: string): Promise<MeResponse> {

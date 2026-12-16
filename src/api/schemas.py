@@ -481,6 +481,23 @@ class CredentialOut(BaseModel):
     updated_at: datetime
 
 
+class SetupStatusOut(BaseModel):
+    setup_required: bool
+    agent_name: str
+    provider_configured: bool
+
+
+class SetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_name: str = Field(min_length=1, max_length=128)
+    username: str = Field(min_length=2, max_length=64)
+    password: str = Field(min_length=12, max_length=256)
+    provider_api_key: str = Field(default="", max_length=4096)
+    provider_model: str = Field(default="", max_length=256)
+    provider_base_url: str = Field(default="", max_length=2048)
+
+
 class CronJobCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
