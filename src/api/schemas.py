@@ -26,6 +26,13 @@ class ConversationOut(BaseModel):
     title: str
     created_at: datetime
     updated_at: datetime
+    archived_at: datetime | None = None
+
+
+class ConversationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200)
 
 
 class MemoryMessageCreate(BaseModel):
@@ -175,6 +182,8 @@ class ConversationShareCreate(BaseModel):
 
     access_level: Literal["read", "write"] = "read"
     reason: str = Field(min_length=1, max_length=500)
+    recipient_person_id: str | None = Field(default=None, max_length=36)
+    expires_in_seconds: int | None = Field(default=None, ge=60, le=31_536_000)
 
 
 class ConversationShareRevoke(BaseModel):
@@ -189,13 +198,126 @@ class ConversationShareOut(BaseModel):
     id: str
     conversation_id: str
     shared_with_person_id: str
+    scope: str = "conversation"
     access_level: str
     created_by_person_id: str
     reason: str
     created_at: datetime
+    expires_at: datetime | None = None
     revoked_at: datetime | None
     revoked_by_person_id: str | None
     revocation_reason: str | None
+
+
+class MemoryRecordPropose(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    conversation_id: str = Field(min_length=1, max_length=36)
+    content: str = Field(min_length=1, max_length=20_000)
+    structured_value: dict[str, Any] | None = None
+    memory_type: Literal["fact", "preference", "event", "note", "summary"] = "note"
+    importance: int = Field(default=1, ge=0, le=3)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    provenance: Literal["stated", "inferred", "imported"] = "stated"
+    claim_status: Literal["stated", "inferred", "disputed"] | None = None
+    source_message_id: str | None = Field(default=None, max_length=36)
+    source_reference: str | None = Field(default=None, max_length=256)
+    observed_at: datetime | None = None
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class MemoryRecordUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str | None = Field(default=None, min_length=1, max_length=20_000)
+    structured_value: dict[str, Any] | None = None
+    memory_type: Literal["fact", "preference", "event", "note", "summary"] | None = None
+    importance: int | None = Field(default=None, ge=0, le=3)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    provenance: Literal["stated", "inferred", "imported"] | None = None
+    claim_status: Literal["stated", "inferred", "disputed"] | None = None
+    correction_reference: str | None = Field(default=None, max_length=128)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class MemoryRecordDispute(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class MemoryRecordOut(BaseModel):
+    id: str
+    owner_person_id: str
+    conversation_id: str
+    source_message_id: str | None = None
+    source_reference: str | None = None
+    created_by_person_id: str
+    updated_by_person_id: str
+    content: str
+    structured_value: dict[str, Any] | None = None
+    memory_type: str
+    importance: int
+    confidence: float
+    provenance: str
+    claim_status: str
+    review_state: str
+    state: str
+    observed_at: datetime
+    created_at: datetime
+    updated_at: datetime
+    archived_at: datetime | None = None
+    deleted_at: datetime | None = None
+    corrected_at: datetime | None = None
+    correction_reference: str | None = None
+    reviewed_at: datetime | None = None
+    dispute_reason: str | None = None
+
+
+class MemoryRecordExportOut(BaseModel):
+    conversation_id: str
+    record_count: int
+    records: list[MemoryRecordOut]
+
+
+class PruneRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    conversation_id: str = Field(min_length=1, max_length=36)
+    owner_person_id: str | None = Field(default=None, max_length=36)
+    older_than_days: int = Field(default=30, ge=1, le=3650)
+    max_importance: int = Field(default=1, ge=0, le=3)
+    max_records: int = Field(default=100, ge=1, le=200)
+    time_limit_ms: int = Field(default=2000, ge=50, le=10_000)
+    operation: Literal["suggest", "archive", "delete"] = "suggest"
+    dry_run: bool = True
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class PruneCandidateOut(BaseModel):
+    id: str
+    conversation_id: str
+    owner_person_id: str
+    memory_type: str
+    importance: int
+    confidence: float
+    claim_status: str
+    observed_at: datetime
+    created_at: datetime
+    state: str
+
+
+class PruneOut(BaseModel):
+    operation: str
+    dry_run: bool
+    conversation_id: str
+    max_records: int
+    time_limit_ms: int
+    candidate_count: int
+    processed_count: int
+    stop_condition: str
+    audit_event_id: str | None = None
+    candidates: list[PruneCandidateOut] = Field(default_factory=list)
 
 
 class ApprovalCreate(BaseModel):

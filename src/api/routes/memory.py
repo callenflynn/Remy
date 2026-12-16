@@ -8,6 +8,7 @@ from src.api.schemas import (
     ConversationShareCreate,
     ConversationShareOut,
     ConversationShareRevoke,
+    ConversationUpdate,
     ExportOut,
     MemoryMessageCreate,
     MemoryMessageUpdate,
@@ -33,11 +34,61 @@ async def create_conversation(
 
 @router.get("/conversations", response_model=list[ConversationOut])
 async def list_conversations(
+    include_archived: bool = False,
     principal: Principal = Depends(authenticated_principal),  # noqa: B008
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> list[ConversationOut]:
-    conversations = await service.list_conversations(session, principal)
+    conversations = await service.list_conversations(
+        session, principal, include_archived=include_archived
+    )
     return [ConversationOut.model_validate(item) for item in conversations]
+
+
+@router.patch("/conversations/{conversation_id}", response_model=ConversationOut)
+async def rename_conversation(
+    conversation_id: str,
+    payload: ConversationUpdate,
+    principal: Principal = Depends(authenticated_principal),  # noqa: B008
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> ConversationOut:
+    conversation = await service.rename_conversation(
+        session, principal, conversation_id, payload.title
+    )
+    return ConversationOut.model_validate(conversation)
+
+
+@router.post("/conversations/{conversation_id}/archive", response_model=ConversationOut)
+async def archive_conversation(
+    conversation_id: str,
+    principal: Principal = Depends(authenticated_principal),  # noqa: B008
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> ConversationOut:
+    conversation = await service.archive_conversation(
+        session, principal, conversation_id
+    )
+    return ConversationOut.model_validate(conversation)
+
+
+@router.post("/conversations/{conversation_id}/restore", response_model=ConversationOut)
+async def restore_conversation(
+    conversation_id: str,
+    principal: Principal = Depends(authenticated_principal),  # noqa: B008
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> ConversationOut:
+    conversation = await service.restore_conversation(
+        session, principal, conversation_id
+    )
+    return ConversationOut.model_validate(conversation)
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+async def delete_conversation(
+    conversation_id: str,
+    principal: Principal = Depends(authenticated_principal),  # noqa: B008
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> Response:
+    await service.delete_conversation(session, principal, conversation_id)
+    return Response(status_code=204)
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[MessageOut])
@@ -180,6 +231,8 @@ async def share_conversation(
         conversation_id,
         access_level=payload.access_level,
         reason=payload.reason,
+        recipient_person_id=payload.recipient_person_id,
+        expires_in_seconds=payload.expires_in_seconds,
     )
     return ConversationShareOut.model_validate(share)
 
