@@ -18,6 +18,14 @@ if [[ ! -f .env ]]; then
   chmod 600 .env
 fi
 
+# Older Remy checkouts used the bundled Docker PostgreSQL URL. Switch only
+# that exact default; an intentionally customized database URL is preserved.
+if grep -qx 'DATABASE_URL=postgresql+psycopg://app:app_local_dev@localhost:5432/remy' .env; then
+  sed -i 's#^DATABASE_URL=.*#DATABASE_URL=sqlite+aiosqlite:///./remy.db#' .env
+  chmod 600 .env
+  echo "Updated the legacy PostgreSQL default to local SQLite."
+fi
+
 set -a
 # shellcheck disable=SC1091
 source .env
