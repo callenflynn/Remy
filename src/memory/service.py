@@ -1,4 +1,6 @@
 import hashlib
+import math
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -33,6 +35,7 @@ class MemoryNotFound(ResourceNotFound):
 
 VALID_MEMORY_ROLES = frozenset({"user", "assistant", "system"})
 VALID_PROVENANCE = frozenset({"stated", "inferred", "disputed", "imported"})
+VALID_MEMORY_TYPES = frozenset({"fact", "preference", "event", "note", "summary"})
 VALID_SHARE_ACCESS = frozenset({"read", "write"})
 
 
@@ -68,6 +71,58 @@ def _clean_source(source: str) -> str:
     if not clean or len(clean) > 64:
         raise InvalidRequest("Memory source must be between 1 and 64 characters.")
     return clean
+
+
+def _validate_memory_type(memory_type: str) -> str:
+    if not isinstance(memory_type, str) or memory_type not in VALID_MEMORY_TYPES:
+        raise InvalidRequest("Memory type is invalid.")
+    return memory_type
+
+
+def _validate_importance(importance: int) -> int:
+    if (
+        isinstance(importance, bool)
+        or not isinstance(importance, int)
+        or not 0 <= importance <= 3
+    ):
+        raise InvalidRequest("Memory importance must be an integer from 0 to 3.")
+    return importance
+
+
+def _validate_confidence(confidence: float) -> float:
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raise InvalidRequest("Memory confidence must be a finite number from 0 to 1.")
+    value = float(confidence)
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        raise InvalidRequest("Memory confidence must be a finite number from 0 to 1.")
+    return value
+
+
+def _validate_review_timestamp(value: datetime) -> datetime:
+    if not isinstance(value, datetime):
+        raise InvalidRequest("Retention review time must be a timestamp.")
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _memory_metadata_filters(
+    *,
+    include_proposed: bool,
+    memory_type: str | None,
+    min_importance: int | None,
+    min_confidence: float | None,
+) -> list[object]:
+    conditions: list[object] = []
+    if not include_proposed:
+        conditions.append(Message.review_state == "committed")
+    if memory_type is not None:
+        conditions.append(Message.memory_type == _validate_memory_type(memory_type))
+    if min_importance is not None:
+        conditions.append(Message.importance >= _validate_importance(min_importance))
+    if min_confidence is not None:
+        conditions.append(Message.confidence >= _validate_confidence(min_confidence))
+    return conditions
 
 
 def _content_sha256(content: str) -> str:
@@ -117,13 +172,24 @@ class MemoryService:
         conversation_id: str,
         *,
         include_archived: bool = False,
+        include_proposed: bool = False,
+        memory_type: str | None = None,
+        min_importance: int | None = None,
+        min_confidence: float | None = None,
     ) -> list[Message]:
+        metadata_filters = _memory_metadata_filters(
+            include_proposed=include_proposed,
+            memory_type=memory_type,
+            min_importance=min_importance,
+            min_confidence=min_confidence,
+        )
         try:
             statement = (
                 select(Message)
                 .where(
                     Message.conversation_id == conversation_id,
                     Message.deleted_at.is_(None),
+                    *metadata_filters,
                 )
                 .order_by(Message.created_at, Message.id)
             )
@@ -291,6 +357,11 @@ class MemoryService:
         content: str | None = None,
         provenance: str | None = None,
         source: str | None = None,
+        memory_type: str | None = None,
+        importance: int | None = None,
+        confidence: float | None = None,
+        retention_review_at: datetime | None = None,
+        clear_retention_review: bool = False,
     ) -> Message:
         await authorize_memory_write(
             session,
@@ -299,17 +370,47 @@ class MemoryService:
             message_id=message_id,
             action="memory.correct",
         )
-        if content is None and provenance is None and source is None:
+        if (
+            content is None
+            and provenance is None
+            and source is None
+            and memory_type is None
+            and importance is None
+            and confidence is None
+            and retention_review_at is None
+            and not clear_retention_review
+        ):
             raise InvalidRequest("No message changes were supplied.")
+        if retention_review_at is not None and clear_retention_review:
+            raise InvalidRequest(
+                "Set a retention review time or clear it, not both."
+            )
         changed: list[str] = []
         new_content = _validate_content(content) if content is not None else None
         new_provenance = (
             _validate_provenance(provenance) if provenance is not None else None
         )
         new_source = _clean_source(source) if source is not None else None
+        new_memory_type = (
+            _validate_memory_type(memory_type) if memory_type is not None else None
+        )
+        new_importance = (
+            _validate_importance(importance) if importance is not None else None
+        )
+        new_confidence = (
+            _validate_confidence(confidence) if confidence is not None else None
+        )
+        new_retention_review_at = (
+            _validate_review_timestamp(retention_review_at)
+            if retention_review_at is not None
+            else None
+        )
         message = await self._load_message(session, conversation_id, message_id)
         previous_provenance = message.provenance
         previous_source = message.source
+        previous_memory_type = message.memory_type
+        previous_importance = message.importance
+        previous_confidence = message.confidence
         previous_content_hash = _content_sha256(message.content)
         if new_content is not None:
             message.content = new_content
@@ -320,6 +421,21 @@ class MemoryService:
         if new_source is not None:
             message.source = new_source
             changed.append("source")
+        if new_memory_type is not None:
+            message.memory_type = new_memory_type
+            changed.append("memory_type")
+        if new_importance is not None:
+            message.importance = new_importance
+            changed.append("importance")
+        if new_confidence is not None:
+            message.confidence = new_confidence
+            changed.append("confidence")
+        if new_retention_review_at is not None:
+            message.retention_review_at = new_retention_review_at
+            changed.append("retention_review_at")
+        if clear_retention_review:
+            message.retention_review_at = None
+            changed.append("clear_retention_review")
         message.edited_at = utc_now()
         return await self._commit_message_mutation(
             session,
@@ -334,8 +450,19 @@ class MemoryService:
                 "changed": changed,
                 "previous_provenance": previous_provenance,
                 "previous_source": previous_source,
+                "previous_memory_type": previous_memory_type,
+                "previous_importance": previous_importance,
+                "previous_confidence": previous_confidence,
                 "provenance": message.provenance,
                 "source": message.source,
+                "memory_type": message.memory_type,
+                "importance": message.importance,
+                "confidence": message.confidence,
+                "retention_review_at": (
+                    message.retention_review_at.isoformat()
+                    if message.retention_review_at is not None
+                    else None
+                ),
                 "content_sha256_before": previous_content_hash,
                 "content_sha256_after": _content_sha256(message.content),
             },
@@ -449,11 +576,21 @@ class MemoryService:
         conversation_id: str,
         *,
         include_archived: bool = False,
+        include_proposed: bool = False,
+        memory_type: str | None = None,
+        min_importance: int | None = None,
+        min_confidence: float | None = None,
     ) -> list[Message]:
         await authorize_memory_read(session, principal, conversation_id)
         await self._load_conversation(session, conversation_id)
         return await self._load_messages(
-            session, conversation_id, include_archived=include_archived
+            session,
+            conversation_id,
+            include_archived=include_archived,
+            include_proposed=include_proposed,
+            memory_type=memory_type,
+            min_importance=min_importance,
+            min_confidence=min_confidence,
         )
 
     async def list_conversations(
@@ -490,6 +627,10 @@ class MemoryService:
         *,
         conversation_id: str | None = None,
         include_archived: bool = False,
+        include_proposed: bool = False,
+        memory_type: str | None = None,
+        min_importance: int | None = None,
+        min_confidence: float | None = None,
     ) -> list[Message]:
         query_text = query.strip()
         allowed_ids: list[str] | None
@@ -518,12 +659,19 @@ class MemoryService:
                     return []
         if not query_text:
             return []
+        metadata_filters = _memory_metadata_filters(
+            include_proposed=include_proposed,
+            memory_type=memory_type,
+            min_importance=min_importance,
+            min_confidence=min_confidence,
+        )
         try:
             statement = (
                 select(Message)
                 .where(
                     Message.content.contains(query_text, autoescape=True),
                     Message.deleted_at.is_(None),
+                    *metadata_filters,
                 )
                 .order_by(Message.created_at, Message.id)
             )

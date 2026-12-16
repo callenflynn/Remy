@@ -38,6 +38,7 @@ async def test_migrations_are_versioned_and_idempotent(database) -> None:
         "0005_memory_lifecycle",
         "0006_conversation_shares",
         "0007_approval_expiry",
+        "0008_memory_records",
     ]
     async with database.engine.connect() as connection:
         tables = await connection.execute(
@@ -146,6 +147,7 @@ async def test_fresh_migrations_record_audit_guard_in_version_order(
             "0005_memory_lifecycle",
             "0006_conversation_shares",
             "0007_approval_expiry",
+            "0008_memory_records",
         ]
     finally:
         await engine.dispose()
@@ -232,7 +234,16 @@ async def test_later_migrations_create_expected_columns_and_indexes(seeded) -> N
         "consumed_at",
         "expired_at",
     } <= approval_columns
-    assert {"edited_at", "deleted_at", "archived_at"} <= message_columns
+    assert {
+        "edited_at",
+        "deleted_at",
+        "archived_at",
+        "memory_type",
+        "importance",
+        "confidence",
+        "review_state",
+        "retention_review_at",
+    } <= message_columns
     assert {
         "conversation_id",
         "shared_with_person_id",
@@ -253,6 +264,8 @@ async def test_later_migrations_create_expected_columns_and_indexes(seeded) -> N
         ("ix_approvals_expired_at", "approvals"),
         ("ix_messages_deleted_at", "messages"),
         ("ix_messages_archived_at", "messages"),
+        ("ix_messages_review_state", "messages"),
+        ("ix_messages_retention_review_at", "messages"),
         ("uq_conversation_shares_active", "conversation_shares"),
         ("ix_conversation_shares_shared_with", "conversation_shares"),
     ):
@@ -420,6 +433,7 @@ async def test_migration_sql_shape_is_postgresql_compatible() -> None:
         "0005_memory_lifecycle",
         "0006_conversation_shares",
         "0007_approval_expiry",
+        "0008_memory_records",
     ]
     scripts = {
         path.stem: path.read_text(encoding="utf-8") for path in files
@@ -441,6 +455,11 @@ async def test_migration_sql_shape_is_postgresql_compatible() -> None:
     expiry = scripts["0007_approval_expiry"]
     assert "ADD COLUMN expired_at TIMESTAMP WITH TIME ZONE" in expiry
     assert "CREATE INDEX ix_approvals_expired_at" in expiry
+    memory_records = scripts["0008_memory_records"]
+    assert "ADD COLUMN memory_type VARCHAR(32)" in memory_records
+    assert "ADD COLUMN review_state VARCHAR(16)" in memory_records
+    assert "CHECK (importance BETWEEN 0 AND 3)" in memory_records
+    assert "ix_messages_retention_review_at" in memory_records
     for version, script in scripts.items():
         for forbidden in (
             "AUTOINCREMENT",

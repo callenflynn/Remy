@@ -49,12 +49,22 @@ class MessageOut(BaseModel):
     created_at: datetime
     edited_at: datetime | None = None
     archived_at: datetime | None = None
+    memory_type: str = "note"
+    importance: int = 1
+    confidence: float = 1.0
+    review_state: str = "committed"
+    retention_review_at: datetime | None = None
 
 
 class MemoryMessageUpdate(BaseModel):
     content: str | None = Field(default=None, min_length=1, max_length=100_000)
     provenance: Literal["stated", "inferred", "disputed", "imported"] | None = None
     source: str | None = Field(default=None, min_length=1, max_length=64)
+    memory_type: Literal["fact", "preference", "event", "note", "summary"] | None = None
+    importance: int | None = Field(default=None, ge=0, le=3)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    retention_review_at: datetime | None = None
+    clear_retention_review: bool = False
 
 
 class SummaryOut(BaseModel):
