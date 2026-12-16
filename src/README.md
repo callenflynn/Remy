@@ -11,7 +11,7 @@ This directory contains the Remy application code. It is separate from `website/
 - `runtime/`: `VmBridge` protocol and placeholder VM adapter. No host or VM execution is wired.
 - `connectors/`: Discord and Telegram connector stubs. No delivery, identity ingestion, or event loop is wired. Connector metadata is never identity proof.
 - `web/`: Next.js App Router web application with isolated conversation sessions, streaming, cancellation/retry, safe Markdown and code copy, approvals, memory, artifact panels, controlled SVG charts with table fallback, settings, theme switching, and responsive navigation.
-- `core/`: deliberately stripped vendored Hermes runtime. Preserve `src/core/LICENSE`, `src/core/UPSTREAM.md`, and `NOTICE`; see `docs/HANDOFF.md` for its status.
+- `core/`: deliberately stripped vendored Hermes runtime. Preserve `src/core/LICENSE`, `src/core/UPSTREAM.md`, and `NOTICE`.
 
 ## Local setup
 
@@ -82,5 +82,3 @@ PYTHONPATH=src/core .venv-hermes314/bin/hermes --help
 ```
 
 The Hermes gateway smoke test uses a temporary `HERMES_HOME`/`HOME`, a temporary strong `API_SERVER_KEY`, gateway listener `127.0.0.1:18778`, API server `127.0.0.1:18779`, and `gateway run --force --no-supervise`. Verify authenticated health and the honest no-provider chat failure, then clean up processes and ports.
-
-See `docs/HANDOFF.md` for the full requirement classification, validation results, and known limitations.
