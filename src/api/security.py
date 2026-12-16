@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from enum import Enum, IntEnum
 from typing import Any
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +47,7 @@ class Capability(str, Enum):
     RANK_CHANGE = "rank:change"
     IDENTITY_MANAGE = "identity:manage"
     APPROVAL_MANAGE = "approval:manage"
+    CRON = "cron"
 
 
 OWNER_ONLY_CAPABILITIES: frozenset[Capability] = frozenset(
@@ -56,6 +57,7 @@ OWNER_ONLY_CAPABILITIES: frozenset[Capability] = frozenset(
         Capability.RANK_CHANGE,
         Capability.IDENTITY_MANAGE,
         Capability.APPROVAL_MANAGE,
+        Capability.CRON,
     }
 )
 
@@ -315,6 +317,44 @@ async def resolve_principal(
     )
 
 
+async def principal_for_person(
+    session: AsyncSession, person: Person, *, auth_source: str = "session"
+) -> Principal:
+    """Build a principal from stored rank and active grants for a Person row."""
+    if not person.is_active or person.revoked_at is not None:
+        raise IdentityRejected(person.subject_id, "This identity has been revoked.")
+    try:
+        effective_rank = TrustRank(int(person.trust_rank))
+    except ValueError as exc:
+        raise IdentityUnavailable("Stored trust rank is invalid.") from exc
+    grants: list[TrustGrant] = []
+    if effective_rank == TrustRank.TRUSTED:
+        grants = await load_active_grants(session, person.id)
+    capabilities = derive_capabilities(effective_rank, grants)
+    return Principal(
+        person_id=person.id,
+        subject_id=person.subject_id,
+        rank=effective_rank,
+        capabilities=frozenset(capabilities),
+        auth_source=auth_source,
+    )
+
+
+async def resolve_session_principal(
+    session: AsyncSession, token: str, settings: Settings
+) -> Principal:
+    """Resolve an opaque session cookie into an active Person and current capabilities."""
+    from src.api.auth import find_session
+
+    found = await find_session(session, token)
+    if found is None:
+        raise _unauthorized("The session is invalid or expired.")
+    person, _person_session = found
+    if not person.is_active or person.revoked_at is not None:
+        raise IdentityRejected(person.subject_id, "This identity has been revoked.")
+    return await principal_for_person(session, person, auth_source="session")
+
+
 async def bootstrap_people(session: AsyncSession, settings: Settings | None = None) -> None:
     """Create the configured owner and public Person rows when missing."""
     resolved = settings or get_settings()
@@ -342,16 +382,25 @@ async def bootstrap_people(session: AsyncSession, settings: Settings | None = No
     except SQLAlchemyError as exc:
         await session.rollback()
         raise IdentityUnavailable("Identity bootstrap failed.") from exc
+    from src.api.auth import bootstrap_owner_credential
+
+    await bootstrap_owner_credential(session, resolved)
 
 
 async def authenticated_principal(
+    request: Request,
     authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_session),  # noqa: B008
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> Principal:
-    """FastAPI dependency that resolves identity against policy storage."""
+    """FastAPI dependency resolving bearer tokens or an opaque session cookie."""
     try:
-        return await resolve_principal(session, authorization, settings)
+        if authorization is not None:
+            return await resolve_principal(session, authorization, settings)
+        cookie_token = request.cookies.get(settings.remy_session_cookie_name)
+        if cookie_token:
+            return await resolve_session_principal(session, cookie_token, settings)
+        raise _unauthorized("A bearer credential is required.")
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
             try:

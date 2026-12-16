@@ -13,6 +13,7 @@ from tests.support import (
     audit_events,
     auth,
     create_conversation_with_message,
+    drop_table,
     metadata,
     principal_for,
 )
@@ -249,8 +250,7 @@ async def test_memory_storage_failure_fails_closed(client, seeded) -> None:
     conversation_id, _ = await create_conversation_with_message(
         seeded.database, seeded.owner_id, "Private", "secret"
     )
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE messages")
+    await drop_table(seeded.database, "messages")
     response = await client.get(
         f"/v1/memory/conversations/{conversation_id}/messages",
         headers=auth("owner-secret"),
@@ -262,8 +262,7 @@ async def test_missing_policy_storage_denies_rank_one(client, seeded) -> None:
     conversation_id, _ = await create_conversation_with_message(
         seeded.database, seeded.owner_id, "Private", "secret"
     )
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE trust_grants")
+    await drop_table(seeded.database, "trust_grants")
     response = await client.get(
         f"/v1/memory/conversations/{conversation_id}/messages",
         headers=auth("friend-secret"),

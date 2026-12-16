@@ -5,7 +5,9 @@ description = "Remy agent platform services"
 requires-python = ">=3.11"
 dependencies = [
   "celery[redis]>=5.4,<6",
+  "croniter>=2,<7",
   "fastapi>=0.115,<1",
+  "httpx>=0.27,<1",
   "openai>=1.60,<2",
   "pydantic-settings>=2.7,<3",
   "psycopg[binary]>=3.2,<4",
@@ -16,6 +18,27 @@ dependencies = [
 [project.optional-dependencies]
 provider = ["pydantic-ai>=0.0.30,<1"]
 connectors = ["discord.py>=2.5,<3", "python-telegram-bot>=21.10,<22"]
+# Dependencies imported by the vendored Hermes runtime in src/core.
+hermes = [
+  "aiohttp>=3.9,<4",
+  "cryptography>=42,<47",
+  "defusedxml>=0.7,<1",
+  "fire>=0.7,<1",
+  "jinja2>=3.1,<4",
+  "Markdown>=3.6,<4",
+  "packaging>=24,<27",
+  "prompt_toolkit>=3.0,<4",
+  "psutil>=5.9,<8",
+  "PyJWT>=2.8,<3",
+  "python-dotenv>=1.0,<2",
+  "qrcode>=7.4,<9",
+  "requests>=2.32,<3",
+  "rich>=13,<15",
+  "ruamel.yaml>=0.18,<1",
+  "snowballstemmer>=2.2,<4",
+  "tomli-w>=1.0,<2",
+  "truststore>=0.9,<1",
+]
 dev = [
   "aiosqlite>=0.20,<1",
   "httpx>=0.27,<1",

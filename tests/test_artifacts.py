@@ -12,7 +12,7 @@ from src.gateway.image_provider import (
     ImageModerationError,
     ImageProviderError,
 )
-from tests.support import audit_events, auth, create_conversation_with_message, metadata
+from tests.support import audit_events, auth, create_conversation_with_message, drop_table, metadata
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
@@ -664,8 +664,7 @@ async def test_artifact_audit_storage_and_database_failures_fail_closed(
         assert storage_failed.json()["error_code"] == "artifact_storage_unavailable"
         assert storage_failed.json()["content_url"] is None
 
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE artifacts")
+    await drop_table(seeded.database, "artifacts")
     outage_list = await client.get(
         f"/v1/artifacts?conversation_id={conversation_id}", headers=auth("owner-secret")
     )
@@ -721,7 +720,7 @@ async def test_me_and_provider_status_never_expose_secrets(client, seeded) -> No
     status_body = status_response.json()
     assert status_body["chat"] == {
         "configured": True,
-        "provider": "openai-compatible",
+        "provider": "hermes",
         "model": "chat-model",
     }
     assert status_body["images"] == {

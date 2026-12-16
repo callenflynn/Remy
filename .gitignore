@@ -16,3 +16,4 @@ __pycache__/
 *.tsbuildinfo
 node_modules/
 .remy-artifacts/
+.remy-hermes/

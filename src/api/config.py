@@ -28,6 +28,33 @@ class Settings(BaseSettings):
     image_provider_timeout_seconds: float = 60.0
     artifact_storage_dir: str = ".remy-artifacts"
 
+    # Password login and browser sessions. The owner bootstrap credential is only
+    # created when REMY_OWNER_PASSWORD is set; it is never written to logs or audit.
+    remy_owner_username: str = "owner"
+    remy_owner_password: str | None = None
+    remy_session_cookie_name: str = "remy_session"
+    remy_session_ttl_seconds: int = 7 * 24 * 60 * 60
+    remy_cookie_secure: bool = False
+
+    # Hermes agent runtime.
+    hermes_enabled: bool = True
+    hermes_home: str = ".remy-hermes"
+    hermes_max_iterations: int = 8
+    hermes_request_timeout_seconds: float = 60.0
+
+    # Worker cron polling interval.
+    cron_poll_interval_seconds: int = 60
+
+    # VM execution boundary (Incus). Empty instance leaves the bridge unavailable.
+    incus_binary: str = "incus"
+    incus_instance: str | None = None
+
+    # Server-side connector credentials and optional test endpoints.
+    discord_bot_token: str | None = None
+    telegram_bot_token: str | None = None
+    discord_api_base_url: str = "https://discord.com/api/v10"
+    telegram_api_base_url: str = "https://api.telegram.org"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

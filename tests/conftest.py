@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
@@ -18,14 +19,23 @@ from src.api.models import Person, new_id, utc_now
 
 @pytest_asyncio.fixture
 async def database(tmp_path) -> AsyncIterator[SimpleNamespace]:
-    url = f"sqlite+aiosqlite:///{tmp_path / 'remy-test.db'}"
-    engine = create_async_engine(url)
+    configured_url = os.environ.get("REMY_TEST_DATABASE_URL")
+    if configured_url:
+        url = configured_url
+        engine = create_async_engine(url)
+        if engine.dialect.name == "postgresql":
+            async with engine.begin() as connection:
+                await connection.exec_driver_sql("DROP SCHEMA IF EXISTS public CASCADE")
+                await connection.exec_driver_sql("CREATE SCHEMA public")
+    else:
+        url = f"sqlite+aiosqlite:///{tmp_path / 'remy-test.db'}"
+        engine = create_async_engine(url)
 
-    @event.listens_for(engine.sync_engine, "connect")
-    def _enable_foreign_keys(dbapi_connection, connection_record) -> None:
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+        @event.listens_for(engine.sync_engine, "connect")
+        def _enable_foreign_keys(dbapi_connection, connection_record) -> None:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
 
     await apply_migrations(engine)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)

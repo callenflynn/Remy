@@ -7,7 +7,18 @@ from src.api.audit import AuditUnavailable
 from src.api.config import get_settings
 from src.api.errors import InvalidRequest, ResourceNotFound
 from src.api.policy import PolicyDenied, PolicyUnavailable
-from src.api.routes import admin, approvals, artifacts, chat, health, memory, memory_agent, status
+from src.api.routes import (
+    admin,
+    approvals,
+    artifacts,
+    auth,
+    chat,
+    cron,
+    health,
+    memory,
+    memory_agent,
+    status,
+)
 from src.api.security import IdentityRejected, IdentityUnavailable
 from src.memory.service import MemoryNotFound, MemoryUnavailable
 
@@ -101,3 +112,5 @@ app.include_router(artifacts.router)
 app.include_router(status.router)
 app.include_router(approvals.router)
 app.include_router(admin.router)
+app.include_router(auth.router)
+app.include_router(cron.router)

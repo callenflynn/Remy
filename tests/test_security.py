@@ -16,7 +16,7 @@ from src.api.security import (
     TrustRank,
     resolve_credential,
 )
-from tests.support import audit_events, auth, principal_for
+from tests.support import audit_events, auth, drop_table, principal_for
 
 
 def settings(**overrides: object) -> Settings:
@@ -274,8 +274,7 @@ async def test_database_outage_fails_closed(client, seeded) -> None:
 
 
 async def test_audit_outage_fails_closed_before_chat(client, seeded) -> None:
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE audit_events")
+    await drop_table(seeded.database, "audit_events")
     response = await client.post(
         "/v1/chat/stream",
         json={"messages": [{"role": "user", "content": "hello"}]},
@@ -301,8 +300,7 @@ async def test_unknown_token_is_audited_without_recording_the_token(client, seed
 
 
 async def test_audit_outage_on_denied_request_fails_closed(client, seeded) -> None:
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE audit_events")
+    await drop_table(seeded.database, "audit_events")
     response = await client.get(
         "/v1/memory/conversations", headers=auth("public-secret")
     )
