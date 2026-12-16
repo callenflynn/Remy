@@ -17,6 +17,7 @@ from src.api.errors import InvalidRequest, ResourceNotFound
 from src.api.models import Approval, new_id, utc_now
 from src.api.policy import (
     ApprovalRequest,
+    PolicyDenied,
     PolicyUnavailable,
     authorize_approval_management,
 )
@@ -50,6 +51,7 @@ SENSITIVE_VALUE_PATTERNS = (
     re.compile(r"\bAKIA[0-9A-Z]{12,}"),
 )
 MAX_PARAMETERS_JSON_LENGTH = 16_384
+IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
 
 def _reject_secret_string(value: str) -> None:
@@ -104,6 +106,15 @@ def _canonical_parameters(parameters: dict[str, Any] | None) -> str:
     if len(encoded) > MAX_PARAMETERS_JSON_LENGTH:
         raise InvalidRequest("Approval parameters are too large.")
     return encoded
+
+
+def _clean_identifier(value: str | None, label: str, *, max_length: int) -> str | None:
+    if value is None:
+        return None
+    clean = value.strip()
+    if not clean or len(clean) > max_length or not IDENTIFIER_PATTERN.fullmatch(clean):
+        raise InvalidRequest(f"The {label} is invalid.")
+    return clean
 
 
 def approval_parameters(approval: Approval) -> dict[str, Any]:
@@ -202,7 +213,7 @@ class PersistentApprovalService:
                         },
                     )
                 return False
-            await add_audit_event(
+            consumed_event = await add_audit_event(
                 self.session,
                 actor_id=self.requester_person_id,
                 action="approval.consume",
@@ -215,6 +226,11 @@ class PersistentApprovalService:
                     "resource": request.resource,
                     "requested_by_person_id": self.requester_person_id,
                 },
+            )
+            await self.session.execute(
+                update(Approval)
+                .where(Approval.id == approval_id)
+                .values(consumed_audit_event_id=consumed_event.id)
             )
         except SQLAlchemyError as exc:
             await self.session.rollback()
@@ -231,6 +247,8 @@ async def create_approval(
     parameters: dict[str, Any] | None,
     reason: str,
     ttl_seconds: int,
+    request_id: str | None = None,
+    conversation_id: str | None = None,
 ) -> Approval:
     clean_action = action.strip()
     clean_resource = resource.strip()
@@ -244,6 +262,10 @@ async def create_approval(
     _reject_secret_string(clean_action)
     _reject_secret_string(clean_resource)
     _reject_secret_string(clean_reason)
+    clean_request_id = _clean_identifier(request_id, "request ID", max_length=64) or new_id()
+    clean_conversation_id = _clean_identifier(
+        conversation_id, "conversation ID", max_length=36
+    )
     if ttl_seconds < 1 or ttl_seconds > 86_400:
         raise PolicyUnavailable("Approval expiry configuration is invalid.")
     parameters_json = _canonical_parameters(parameters)
@@ -258,11 +280,13 @@ async def create_approval(
         status="pending",
         created_at=now,
         expires_at=now + timedelta(seconds=ttl_seconds),
+        request_id=clean_request_id,
+        conversation_id=clean_conversation_id,
     )
     try:
         session.add(approval)
         await session.flush()
-        await add_audit_event(
+        event = await add_audit_event(
             session,
             actor_id=principal.person_id,
             action="approval.request",
@@ -274,8 +298,11 @@ async def create_approval(
                 "action": clean_action,
                 "resource": clean_resource,
                 "requested_by_person_id": principal.person_id,
+                "request_id": clean_request_id,
+                "conversation_id": clean_conversation_id,
             },
         )
+        approval.created_audit_event_id = event.id
         await session.commit()
         await session.refresh(approval)
     except AuditUnavailable as exc:
@@ -292,6 +319,7 @@ async def list_approvals(
     principal: Principal,
     *,
     status_filter: str | None = None,
+    conversation_id: str | None = None,
 ) -> list[Approval]:
     await authorize_approval_management(
         session,
@@ -301,15 +329,102 @@ async def list_approvals(
     )
     if status_filter is not None and status_filter not in APPROVAL_STATUSES:
         raise InvalidRequest("Unknown approval status filter.")
+    clean_conversation_id = _clean_identifier(
+        conversation_id, "conversation ID", max_length=36
+    )
     try:
         statement = select(Approval).order_by(Approval.created_at, Approval.id)
         if status_filter is not None:
             statement = statement.where(Approval.status == status_filter)
+        if clean_conversation_id is not None:
+            statement = statement.where(Approval.conversation_id == clean_conversation_id)
         result = await session.execute(statement)
         return list(result.scalars())
     except SQLAlchemyError as exc:
         await session.rollback()
         raise PolicyUnavailable("Approval storage is unavailable.") from exc
+
+
+async def get_approval(
+    session: AsyncSession,
+    principal: Principal,
+    approval_id: str,
+) -> Approval:
+    """Inspect one approval. Owners and the original requester may inspect it."""
+    try:
+        result = await session.execute(
+            select(Approval).where(Approval.id == approval_id)
+        )
+        approval = result.scalar_one_or_none()
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise PolicyUnavailable("Approval storage is unavailable.") from exc
+    if approval is None:
+        if principal.rank == 0:
+            raise ResourceNotFound("Approval request not found.")
+        try:
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="approval.inspect.authorize",
+                decision="denied",
+                resource=f"approval:{approval_id}",
+                reason="Approval request is not visible to this principal.",
+                metadata={"approval_id": approval_id, "subject_id": principal.subject_id},
+            )
+            await session.commit()
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise PolicyUnavailable("Approval storage is unavailable.") from exc
+        raise PolicyDenied("Approval request is not visible to this principal.")
+    if principal.rank == 0:
+        await authorize_approval_management(
+            session,
+            principal,
+            action="approval.inspect.authorize",
+            resource=f"approval:{approval.id}",
+        )
+        return approval
+    if approval.requested_by_person_id != principal.person_id:
+        try:
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action="approval.inspect.authorize",
+                decision="denied",
+                resource=f"approval:{approval.id}",
+                reason="Approval request is not visible to this principal.",
+                metadata={"approval_id": approval.id, "subject_id": principal.subject_id},
+            )
+            await session.commit()
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise PolicyUnavailable("Approval storage is unavailable.") from exc
+        raise PolicyDenied("Approval request is not visible to this principal.")
+    try:
+        await add_audit_event(
+            session,
+            actor_id=principal.person_id,
+            action="approval.inspect.authorize",
+            decision="allowed",
+            resource=f"approval:{approval.id}",
+            reason="Requester inspected their own approval request.",
+            metadata={"approval_id": approval.id, "subject_id": principal.subject_id},
+        )
+        await session.commit()
+    except AuditUnavailable as exc:
+        await session.rollback()
+        raise PolicyUnavailable(str(exc)) from exc
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise PolicyUnavailable("Approval storage is unavailable.") from exc
+    return approval
 
 
 async def decide_approval(
@@ -369,6 +484,31 @@ async def decide_approval(
                 await session.rollback()
                 raise PolicyUnavailable("Approval storage is unavailable.") from exc
         raise InvalidRequest("Approval request has expired.")
+    if approval.requested_by_person_id == principal.person_id:
+        action = "approval.approve" if approve else "approval.deny"
+        try:
+            await add_audit_event(
+                session,
+                actor_id=principal.person_id,
+                action=action,
+                decision="denied",
+                resource=f"approval:{approval.id}",
+                reason="A requester cannot decide their own approval request.",
+                metadata={
+                    "approval_id": approval.id,
+                    "action": approval.action,
+                    "resource": approval.resource,
+                    "requested_by_person_id": approval.requested_by_person_id,
+                },
+            )
+            await session.commit()
+        except AuditUnavailable as exc:
+            await session.rollback()
+            raise PolicyUnavailable(str(exc)) from exc
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise PolicyUnavailable("Approval storage is unavailable.") from exc
+        raise PolicyDenied("A requester cannot decide their own approval request.")
     approval.status = "approved" if approve else "denied"
     approval.decided_at = now
     approval.decided_by_person_id = principal.person_id
@@ -381,7 +521,7 @@ async def decide_approval(
     )
     try:
         await session.flush()
-        await add_audit_event(
+        event = await add_audit_event(
             session,
             actor_id=principal.person_id,
             action=action,
@@ -396,6 +536,7 @@ async def decide_approval(
                 "status": approval.status,
             },
         )
+        approval.decided_audit_event_id = event.id
         await session.commit()
         await session.refresh(approval)
     except AuditUnavailable as exc:
@@ -412,5 +553,6 @@ __all__ = [
     "approval_parameters",
     "create_approval",
     "decide_approval",
+    "get_approval",
     "list_approvals",
 ]

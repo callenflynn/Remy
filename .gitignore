@@ -13,4 +13,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .next/
+*.tsbuildinfo
 node_modules/
+.remy-artifacts/

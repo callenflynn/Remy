@@ -92,13 +92,15 @@ async def test_non_owner_cannot_list_or_decide_approvals(client, seeded) -> None
 async def test_approval_authorizes_one_exact_action_then_is_consumed(
     client, seeded
 ) -> None:
+    await _grant(client, seeded, "terminal", "terminal:vm")
+    requester = auth("friend-secret")
     parameters = {"target": "vm", "command_hash": "hash-one"}
     requested = await _request_approval(
         client,
         action="terminal.execute",
         resource="terminal:vm",
         parameters=parameters,
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert requested.status_code == 201, requested.text
     approval_id = requested.json()["id"]
@@ -116,7 +118,7 @@ async def test_approval_authorizes_one_exact_action_then_is_consumed(
     mismatch = await client.post(
         "/v1/actions/authorize",
         json={"kind": "terminal", "target": "vm", "command_hash": "hash-two"},
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert mismatch.status_code == 403
     assert "terminal.execute" not in mismatch.text
@@ -124,7 +126,7 @@ async def test_approval_authorizes_one_exact_action_then_is_consumed(
     allowed = await client.post(
         "/v1/actions/authorize",
         json={"kind": "terminal", "target": "vm", "command_hash": "hash-one"},
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert allowed.status_code == 200, allowed.text
     assert allowed.json() == {
@@ -136,7 +138,7 @@ async def test_approval_authorizes_one_exact_action_then_is_consumed(
     reused = await client.post(
         "/v1/actions/authorize",
         json={"kind": "terminal", "target": "vm", "command_hash": "hash-one"},
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert reused.status_code == 403
 
@@ -166,6 +168,8 @@ async def test_approval_authorizes_one_exact_action_then_is_consumed(
 async def test_denied_expired_and_wrong_parameters_do_not_authorize(
     client, seeded
 ) -> None:
+    await _grant(client, seeded, "external_message", "message:discord:friend")
+    requester = auth("friend-secret")
     denied_request = await _request_approval(
         client,
         action="external_message.send",
@@ -175,7 +179,7 @@ async def test_denied_expired_and_wrong_parameters_do_not_authorize(
             "recipient": "friend",
             "content_hash": "denied-hash",
         },
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert denied_request.status_code == 201
     denied_id = denied_request.json()["id"]
@@ -197,7 +201,7 @@ async def test_denied_expired_and_wrong_parameters_do_not_authorize(
             "recipient": "friend",
             "content_hash": "denied-hash",
         },
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert blocked.status_code == 403
 
@@ -210,7 +214,7 @@ async def test_denied_expired_and_wrong_parameters_do_not_authorize(
             "recipient": "friend",
             "content_hash": "expired-hash",
         },
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert expired_request.status_code == 201
     expired_id = expired_request.json()["id"]
@@ -232,7 +236,7 @@ async def test_denied_expired_and_wrong_parameters_do_not_authorize(
             "recipient": "friend",
             "content_hash": "expired-hash",
         },
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert expired.status_code == 403
     expired_again = await client.post(
@@ -243,7 +247,7 @@ async def test_denied_expired_and_wrong_parameters_do_not_authorize(
             "recipient": "friend",
             "content_hash": "expired-hash",
         },
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert expired_again.status_code == 403
     expire_events = await audit_events(seeded.database, action="approval.expire")
@@ -266,7 +270,7 @@ async def test_denied_expired_and_wrong_parameters_do_not_authorize(
             "recipient": "friend",
             "content_hash": "hash-a",
         },
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert content_request.status_code == 201
     assert (
@@ -280,7 +284,7 @@ async def test_denied_expired_and_wrong_parameters_do_not_authorize(
             "recipient": "friend",
             "content_hash": "hash-b",
         },
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert wrong_content.status_code == 403
     exact_content = await client.post(
@@ -291,7 +295,7 @@ async def test_denied_expired_and_wrong_parameters_do_not_authorize(
             "recipient": "friend",
             "content_hash": "hash-a",
         },
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert exact_content.status_code == 200, exact_content.text
 
@@ -379,12 +383,14 @@ async def test_approval_storage_outage_fails_closed_through_production_route(
 async def test_approval_binds_exact_action_resource_and_parameters(
     client, seeded
 ) -> None:
+    await _grant(client, seeded, "terminal", "terminal:vm")
+    requester = auth("friend-secret")
     requested = await _request_approval(
         client,
         action="terminal.execute",
         resource="terminal:vm",
         parameters={"target": "vm", "command_hash": "hash-exact"},
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert requested.status_code == 201, requested.text
     approval_id = requested.json()["id"]
@@ -399,7 +405,7 @@ async def test_approval_binds_exact_action_resource_and_parameters(
         {"kind": "terminal", "target": "vm", "command_hash": "hash-other"},
     ):
         denied = await client.post(
-            "/v1/actions/authorize", json=body, headers=auth("owner-secret")
+            "/v1/actions/authorize", json=body, headers=requester
         )
         assert denied.status_code == 403, denied.text
 
@@ -410,7 +416,7 @@ async def test_approval_binds_exact_action_resource_and_parameters(
     allowed = await client.post(
         "/v1/actions/authorize",
         content=raw_body,
-        headers={**auth("owner-secret"), "Content-Type": "application/json"},
+        headers={**requester, "Content-Type": "application/json"},
     )
     assert allowed.status_code == 200, allowed.text
 
@@ -419,7 +425,7 @@ async def test_approval_binds_exact_action_resource_and_parameters(
         action="terminal.execute",
         resource="terminal:vm",
         parameters={"target": "vm"},
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert omitted_request.status_code == 201
     omitted_id = omitted_request.json()["id"]
@@ -433,18 +439,19 @@ async def test_approval_binds_exact_action_resource_and_parameters(
             "target": "vm",
             "command_hash": "hash-exact",
         },
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert omitted.status_code == 403
 
 
 async def test_approval_parameter_canonicalization_and_secret_rejection(seeded) -> None:
     owner = await principal_for(seeded.database, seeded.settings, "owner-secret")
+    friend = await principal_for(seeded.database, seeded.settings, "friend-secret")
     async with seeded.database.Session() as session:
         with pytest.raises(InvalidRequest):
             await approvals_service.create_approval(
                 session,
-                owner,
+                friend,
                 action="terminal.execute",
                 resource="terminal:vm",
                 parameters={"api_key": "sk-secret-value"},
@@ -453,7 +460,7 @@ async def test_approval_parameter_canonicalization_and_secret_rejection(seeded) 
             )
         approval = await approvals_service.create_approval(
             session,
-            owner,
+            friend,
             action="custom.action",
             resource="resource:1",
             parameters={"b": 1, "a": 2},
@@ -463,7 +470,7 @@ async def test_approval_parameter_canonicalization_and_secret_rejection(seeded) 
         await approvals_service.decide_approval(
             session, owner, approval_id=approval.id, approve=True, reason="ok"
         )
-        service = PersistentApprovalService(session, owner.person_id)
+        service = PersistentApprovalService(session, friend.person_id)
         assert not await service.approve(
             ApprovalRequest(
                 action="other.action",
@@ -785,12 +792,14 @@ async def test_expired_pending_approval_cannot_be_approved_and_is_audited_once(
 async def test_concurrent_approval_consumption_allows_exactly_one(
     client, seeded
 ) -> None:
+    await _grant(client, seeded, "terminal", "terminal:vm")
+    requester = auth("friend-secret")
     requested = await _request_approval(
         client,
         action="terminal.execute",
         resource="terminal:vm",
         parameters={"target": "vm", "command_hash": "hash-race"},
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert requested.status_code == 201
     approval_id = requested.json()["id"]
@@ -804,10 +813,10 @@ async def test_concurrent_approval_consumption_allows_exactly_one(
     }
     first, second = await asyncio.gather(
         client.post(
-            "/v1/actions/authorize", json=body, headers=auth("owner-secret")
+            "/v1/actions/authorize", json=body, headers=requester
         ),
         client.post(
-            "/v1/actions/authorize", json=body, headers=auth("owner-secret")
+            "/v1/actions/authorize", json=body, headers=requester
         ),
     )
     statuses = sorted([first.status_code, second.status_code])
@@ -820,6 +829,9 @@ async def test_concurrent_approval_consumption_allows_exactly_one(
 async def test_approval_audit_failures_roll_back_mutations(
     client, seeded, monkeypatch
 ) -> None:
+    await _grant(client, seeded, "terminal", "terminal:vm")
+    requester = auth("friend-secret")
+
     async def fail_audit(*args, **kwargs):
         raise AuditUnavailable(
             "The audit service is unavailable; the action was not authorized."
@@ -832,7 +844,7 @@ async def test_approval_audit_failures_roll_back_mutations(
             action="terminal.execute",
             resource="terminal:vm",
             parameters={"target": "vm", "command_hash": "hash-audit-create"},
-            headers=auth("owner-secret"),
+            headers=requester,
         )
         assert create_blocked.status_code == 503
     async with seeded.database.Session() as session:
@@ -843,7 +855,7 @@ async def test_approval_audit_failures_roll_back_mutations(
         action="terminal.execute",
         resource="terminal:vm",
         parameters={"target": "vm", "command_hash": "hash-audit-decision"},
-        headers=auth("owner-secret"),
+        headers=requester,
     )
     assert requested.status_code == 201
     approval_id = requested.json()["id"]
@@ -871,7 +883,7 @@ async def test_approval_audit_failures_roll_back_mutations(
     with monkeypatch.context() as patch:
         patch.setattr(approvals_service, "add_audit_event", fail_audit)
         consume_blocked = await client.post(
-            "/v1/actions/authorize", json=body, headers=auth("owner-secret")
+            "/v1/actions/authorize", json=body, headers=requester
         )
         assert consume_blocked.status_code == 503
     async with seeded.database.Session() as session:
@@ -881,6 +893,6 @@ async def test_approval_audit_failures_roll_back_mutations(
     assert stored is not None
     assert stored.consumed_at is None
     retried = await client.post(
-        "/v1/actions/authorize", json=body, headers=auth("owner-secret")
+        "/v1/actions/authorize", json=body, headers=requester
     )
     assert retried.status_code == 200, retried.text

@@ -12,10 +12,12 @@ from src.api.audit import record_audit
 from src.api.migrations import _install_audit_guards, apply_migrations
 from src.api.models import (
     Approval,
+    Artifact,
     AuditEvent,
     Conversation,
     ConversationShare,
     ImmutableAuditError,
+    MemoryRecord,
     Person,
     new_id,
     utc_now,
@@ -38,6 +40,12 @@ async def test_migrations_are_versioned_and_idempotent(database) -> None:
         "0005_memory_lifecycle",
         "0006_conversation_shares",
         "0007_approval_expiry",
+        "0008_memory_records",
+        "0009_approval_context",
+        "0010_memory_records",
+        "0011_share_expiry",
+        "0012_artifacts",
+        "0013_conversation_lifecycle",
     ]
     async with database.engine.connect() as connection:
         tables = await connection.execute(
@@ -52,6 +60,8 @@ async def test_migrations_are_versioned_and_idempotent(database) -> None:
         "audit_events",
         "conversations",
         "messages",
+        "memory_records",
+        "artifacts",
     } <= names
 
 
@@ -146,6 +156,12 @@ async def test_fresh_migrations_record_audit_guard_in_version_order(
             "0005_memory_lifecycle",
             "0006_conversation_shares",
             "0007_approval_expiry",
+            "0008_memory_records",
+            "0009_approval_context",
+            "0010_memory_records",
+            "0011_share_expiry",
+            "0012_artifacts",
+            "0013_conversation_lifecycle",
         ]
     finally:
         await engine.dispose()
@@ -231,8 +247,22 @@ async def test_later_migrations_create_expected_columns_and_indexes(seeded) -> N
         "decision_reason",
         "consumed_at",
         "expired_at",
+        "request_id",
+        "conversation_id",
+        "created_audit_event_id",
+        "decided_audit_event_id",
+        "consumed_audit_event_id",
     } <= approval_columns
-    assert {"edited_at", "deleted_at", "archived_at"} <= message_columns
+    assert {
+        "edited_at",
+        "deleted_at",
+        "archived_at",
+        "memory_type",
+        "importance",
+        "confidence",
+        "review_state",
+        "retention_review_at",
+    } <= message_columns
     assert {
         "conversation_id",
         "shared_with_person_id",
@@ -245,16 +275,79 @@ async def test_later_migrations_create_expected_columns_and_indexes(seeded) -> N
         "revocation_reason",
         "created_audit_event_id",
         "revoked_audit_event_id",
+        "scope",
+        "expires_at",
     } <= share_columns
+    async with database.engine.connect() as connection:
+        section_rows = await connection.execute(text("PRAGMA table_info(conversations)"))
+        conversation_columns = {row[1] for row in section_rows}
+        record_rows = await connection.execute(
+            text("PRAGMA table_info(memory_records)")
+        )
+        record_columns = {row[1] for row in record_rows}
+        artifact_rows = await connection.execute(text("PRAGMA table_info(artifacts)"))
+        artifact_columns = {row[1] for row in artifact_rows}
+    assert {"archived_at", "deleted_at"} <= conversation_columns
+    assert {
+        "owner_person_id",
+        "conversation_id",
+        "source_message_id",
+        "content",
+        "memory_type",
+        "importance",
+        "confidence",
+        "provenance",
+        "claim_status",
+        "review_state",
+        "state",
+        "observed_at",
+        "created_at",
+        "updated_at",
+        "archived_at",
+        "deleted_at",
+        "correction_reference",
+        "reviewed_at",
+    } <= record_columns
+    assert {
+        "owner_person_id",
+        "conversation_id",
+        "source_message_id",
+        "artifact_type",
+        "title",
+        "payload_json",
+        "provenance",
+        "status",
+        "error_code",
+        "error_message",
+        "provider",
+        "model",
+        "storage_ref",
+        "alt_text",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+    } <= artifact_columns
     for expected in (
         ("ix_approvals_requested_by_person_id", "approvals"),
         ("ix_approvals_status", "approvals"),
         ("ix_approvals_action_resource", "approvals"),
         ("ix_approvals_expired_at", "approvals"),
+        ("ix_approvals_request_id", "approvals"),
+        ("ix_approvals_conversation_id", "approvals"),
         ("ix_messages_deleted_at", "messages"),
         ("ix_messages_archived_at", "messages"),
+        ("ix_messages_review_state", "messages"),
+        ("ix_messages_retention_review_at", "messages"),
         ("uq_conversation_shares_active", "conversation_shares"),
         ("ix_conversation_shares_shared_with", "conversation_shares"),
+        ("ix_conversation_shares_expires_at", "conversation_shares"),
+        ("ix_memory_records_conversation_id", "memory_records"),
+        ("ix_memory_records_state", "memory_records"),
+        ("ix_memory_records_review_state", "memory_records"),
+        ("ix_artifacts_conversation_id", "artifacts"),
+        ("ix_artifacts_owner_person_id", "artifacts"),
+        ("ix_conversations_archived_at", "conversations"),
+        ("ix_conversations_deleted_at", "conversations"),
     ):
         assert expected in indexes
 
@@ -420,6 +513,12 @@ async def test_migration_sql_shape_is_postgresql_compatible() -> None:
         "0005_memory_lifecycle",
         "0006_conversation_shares",
         "0007_approval_expiry",
+        "0008_memory_records",
+        "0009_approval_context",
+        "0010_memory_records",
+        "0011_share_expiry",
+        "0012_artifacts",
+        "0013_conversation_lifecycle",
     ]
     scripts = {
         path.stem: path.read_text(encoding="utf-8") for path in files
@@ -441,6 +540,33 @@ async def test_migration_sql_shape_is_postgresql_compatible() -> None:
     expiry = scripts["0007_approval_expiry"]
     assert "ADD COLUMN expired_at TIMESTAMP WITH TIME ZONE" in expiry
     assert "CREATE INDEX ix_approvals_expired_at" in expiry
+    memory_metadata = scripts["0008_memory_records"]
+    assert "ADD COLUMN memory_type VARCHAR(32)" in memory_metadata
+    assert "ADD COLUMN review_state VARCHAR(16)" in memory_metadata
+    assert "CHECK (importance BETWEEN 0 AND 3)" in memory_metadata
+    assert "ix_messages_retention_review_at" in memory_metadata
+    approval_context = scripts["0009_approval_context"]
+    assert "ADD COLUMN request_id VARCHAR(64)" in approval_context
+    assert "ADD COLUMN consumed_audit_event_id" in approval_context
+    memory_table = scripts["0010_memory_records"]
+    assert "CREATE TABLE memory_records" in memory_table
+    assert "claim_status VARCHAR(16)" in memory_table
+    assert "state VARCHAR(16)" in memory_table
+    assert "ON DELETE CASCADE" in memory_table
+    share_expiry = scripts["0011_share_expiry"]
+    assert "ADD COLUMN scope VARCHAR(32)" in share_expiry
+    assert "ADD COLUMN expires_at TIMESTAMP WITH TIME ZONE" in share_expiry
+    artifacts = scripts["0012_artifacts"]
+    assert "CREATE TABLE artifacts" in artifacts
+    assert (
+        "CHECK (artifact_type IN ('chart', 'table', 'image', 'code', 'file', 'text', 'markdown'))"
+        in artifacts
+    )
+    assert "CHECK (status IN ('pending', 'ready', 'failed'))" in artifacts
+    assert "ON DELETE CASCADE" in artifacts
+    conversation_lifecycle = scripts["0013_conversation_lifecycle"]
+    assert "ADD COLUMN archived_at TIMESTAMP WITH TIME ZONE" in conversation_lifecycle
+    assert "ADD COLUMN deleted_at TIMESTAMP WITH TIME ZONE" in conversation_lifecycle
     for version, script in scripts.items():
         for forbidden in (
             "AUTOINCREMENT",
@@ -469,3 +595,135 @@ async def test_audit_guard_version_order_precedes_later_migrations(database) -> 
     assert versions.index("0004_approvals") < versions.index(
         "0007_approval_expiry"
     )
+
+
+async def test_memory_and_artifact_constraints_and_cascade(seeded) -> None:
+    database = seeded.database
+    now = utc_now()
+    conversation_id = new_id()
+    async with database.Session() as session:
+        session.add(
+            Conversation(
+                id=conversation_id,
+                owner_person_id=seeded.owner_id,
+                title="Constraint conversation",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await session.commit()
+
+    invalid_memory = MemoryRecord(
+        id=new_id(),
+        owner_person_id=seeded.owner_id,
+        conversation_id=conversation_id,
+        created_by_person_id=seeded.owner_id,
+        updated_by_person_id=seeded.owner_id,
+        content="Invalid memory type",
+        memory_type="bogus",
+        importance=1,
+        confidence=0.5,
+        provenance="stated",
+        claim_status="stated",
+        review_state="proposed",
+        state="active",
+        observed_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    async with database.Session() as session:
+        session.add(invalid_memory)
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    orphan_memory = MemoryRecord(
+        id=new_id(),
+        owner_person_id="missing-person",
+        conversation_id=conversation_id,
+        created_by_person_id=seeded.owner_id,
+        updated_by_person_id=seeded.owner_id,
+        content="Orphan memory",
+        memory_type="note",
+        importance=1,
+        confidence=0.5,
+        provenance="stated",
+        claim_status="stated",
+        review_state="proposed",
+        state="active",
+        observed_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    async with database.Session() as session:
+        session.add(orphan_memory)
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    for bad_type, bad_status in (("binary", "ready"), ("text", "complete")):
+        invalid_artifact = Artifact(
+            id=new_id(),
+            owner_person_id=seeded.owner_id,
+            conversation_id=conversation_id,
+            artifact_type=bad_type,
+            title="Invalid artifact",
+            payload_json="{}",
+            provenance="chat",
+            status=bad_status,
+            created_at=now,
+            updated_at=now,
+        )
+        async with database.Session() as session:
+            session.add(invalid_artifact)
+            with pytest.raises(IntegrityError):
+                await session.commit()
+            await session.rollback()
+
+    memory_id = new_id()
+    artifact_id = new_id()
+    async with database.Session() as session:
+        session.add(
+            MemoryRecord(
+                id=memory_id,
+                owner_person_id=seeded.owner_id,
+                conversation_id=conversation_id,
+                created_by_person_id=seeded.owner_id,
+                updated_by_person_id=seeded.owner_id,
+                content="Valid memory",
+                memory_type="fact",
+                importance=2,
+                confidence=0.9,
+                provenance="stated",
+                claim_status="stated",
+                review_state="committed",
+                state="active",
+                observed_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            Artifact(
+                id=artifact_id,
+                owner_person_id=seeded.owner_id,
+                conversation_id=conversation_id,
+                artifact_type="chart",
+                title="Valid chart",
+                payload_json='{"chart_type":"table","columns":["A"],"rows":[[1]]}',
+                provenance="chat",
+                status="ready",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await session.commit()
+
+    async with database.Session() as session:
+        await session.execute(
+            text("DELETE FROM conversations WHERE id = :id"), {"id": conversation_id}
+        )
+        await session.commit()
+    async with database.Session() as session:
+        assert await session.get(MemoryRecord, memory_id) is None
+        assert await session.get(Artifact, artifact_id) is None

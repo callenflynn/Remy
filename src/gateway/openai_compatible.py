@@ -10,6 +10,15 @@ class ProviderNotConfigured(RuntimeError):
     pass
 
 
+def chat_provider_status(settings: Settings) -> dict[str, object]:
+    configured = bool(settings.provider_api_key and settings.provider_model)
+    return {
+        "configured": configured,
+        "provider": "openai-compatible" if configured else None,
+        "model": settings.provider_model if configured else None,
+    }
+
+
 class OpenAICompatibleGateway:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings

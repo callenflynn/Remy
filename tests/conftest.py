@@ -36,7 +36,7 @@ async def database(tmp_path) -> AsyncIterator[SimpleNamespace]:
 
 
 @pytest_asyncio.fixture
-async def seeded(database: SimpleNamespace) -> SimpleNamespace:
+async def seeded(database: SimpleNamespace, tmp_path) -> SimpleNamespace:
     owner_id = new_id()
     trusted_id = new_id()
     public_id = new_id()
@@ -83,6 +83,9 @@ async def seeded(database: SimpleNamespace) -> SimpleNamespace:
         ),
         provider_api_key=None,
         provider_model=None,
+        image_provider_api_key=None,
+        image_provider_model=None,
+        artifact_storage_dir=str(tmp_path / "artifacts"),
     )
     return SimpleNamespace(
         database=database,

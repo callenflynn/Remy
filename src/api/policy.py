@@ -11,12 +11,19 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.audit import AuditUnavailable, record_audit
-from src.api.models import Conversation, ConversationShare, Message, Person, TrustGrant
+from src.api.models import (
+    Conversation,
+    ConversationShare,
+    Message,
+    Person,
+    TrustGrant,
+    utc_now,
+)
 from src.api.security import (
     OWNER_ONLY_CAPABILITIES,
     Capability,
@@ -106,10 +113,17 @@ async def _load_conversation_share_access(
         result = await session.execute(
             select(ConversationShare.access_level)
             .join(Person, ConversationShare.created_by_person_id == Person.id)
+            .join(Conversation, ConversationShare.conversation_id == Conversation.id)
             .where(
                 ConversationShare.conversation_id == conversation_id,
                 ConversationShare.shared_with_person_id == person_id,
                 ConversationShare.revoked_at.is_(None),
+                ConversationShare.scope == "conversation",
+                or_(
+                    ConversationShare.expires_at.is_(None),
+                    ConversationShare.expires_at > utc_now(),
+                ),
+                Conversation.deleted_at.is_(None),
                 Person.is_active.is_(True),
                 Person.revoked_at.is_(None),
                 Person.trust_rank != int(TrustRank.PUBLIC),
@@ -128,14 +142,24 @@ async def _load_owner_access_conversation_ids(
 ) -> list[str]:
     try:
         owned = await session.execute(
-            select(Conversation.id).where(Conversation.owner_person_id == person_id)
+            select(Conversation.id).where(
+                Conversation.owner_person_id == person_id,
+                Conversation.deleted_at.is_(None),
+            )
         )
         shared = await session.execute(
             select(ConversationShare.conversation_id)
             .join(Person, ConversationShare.created_by_person_id == Person.id)
+            .join(Conversation, ConversationShare.conversation_id == Conversation.id)
             .where(
                 ConversationShare.shared_with_person_id == person_id,
                 ConversationShare.revoked_at.is_(None),
+                ConversationShare.scope == "conversation",
+                or_(
+                    ConversationShare.expires_at.is_(None),
+                    ConversationShare.expires_at > utc_now(),
+                ),
+                Conversation.deleted_at.is_(None),
                 Person.is_active.is_(True),
                 Person.revoked_at.is_(None),
                 Person.trust_rank != int(TrustRank.PUBLIC),
@@ -222,6 +246,7 @@ async def authorize(
     approval: ApprovalService | None = None,
     approval_parameters: Mapping[str, Any] | None = None,
     metadata: Mapping[str, Any] | None = None,
+    require_owner: bool = False,
 ) -> AuthorizationResult:
     try:
         cap = Capability(capability)
@@ -386,6 +411,20 @@ async def authorize(
         if message_actor is not None and message_actor != person.id:
             granted = False
             reason = "Only the message author or the owner can modify a memory message."
+
+    if (
+        granted
+        and cap == Capability.MEMORY_WRITE
+        and audit_metadata.get("memory_record_owner_person_id")
+        and effective_rank != TrustRank.OWNER
+        and str(audit_metadata["memory_record_owner_person_id"]) != person.id
+    ):
+        granted = False
+        reason = "Only the memory owner or the owner can modify this memory record."
+
+    if granted and require_owner and effective_rank != TrustRank.OWNER:
+        granted = False
+        reason = "Only the owner is authorized for this action."
 
     audit_metadata["rank"] = int(effective_rank)
     audit_metadata["resource_scope"] = scope
@@ -584,6 +623,8 @@ async def authorize_memory_write(
     message_role: str | None = None,
     message_id: str | None = None,
     require_conversation_owner: bool = False,
+    record_owner_person_id: str | None = None,
+    require_owner: bool = False,
     action: str = "memory.write",
 ) -> AuthorizationResult:
     if conversation_id is not None:
@@ -599,6 +640,8 @@ async def authorize_memory_write(
         metadata["memory_message_id"] = message_id
     if require_conversation_owner:
         metadata["require_conversation_owner"] = True
+    if record_owner_person_id is not None:
+        metadata["memory_record_owner_person_id"] = record_owner_person_id
     return await authorize(
         session,
         principal,
@@ -607,6 +650,7 @@ async def authorize_memory_write(
         resource_scope=scope,
         action=action,
         metadata=metadata or None,
+        require_owner=require_owner,
     )
 
 
