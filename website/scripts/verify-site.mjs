@@ -57,8 +57,8 @@ needIn("index.html", ["remy-wordmark.svg", 'alt="Remy"'], "header/footer brand")
 needIn("favicon.svg", ["#FF3B00"], "favicon brand mark");
 needIn("og-image.svg", ["#FF3B00", "evenodd"], "og-image brand mark");
 
-// The homepage should retain its landing-page message and brand asset.
-needIn("index.html", ["Built around", "personal AI assistant", "remy-wordmark.svg"], "homepage");
+// The homepage should retain its product message and brand asset.
+needIn("index.html", ["Your context.", "memory you control", "remy-wordmark.svg"], "homepage");
 
 // Docs must carry the Remy restyle hook, site links, and fixed edit paths.
 needIn(join("docs", "index.html"), [
