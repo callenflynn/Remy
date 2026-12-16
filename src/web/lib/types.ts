@@ -18,6 +18,7 @@ export interface ProviderState {
 export interface ProviderStatus {
   chat: ProviderState;
   images: ProviderState;
+  connectors?: Record<string, ProviderState>;
 }
 
 export interface MeResponse {
@@ -219,6 +220,8 @@ export interface ArtifactStreamInput {
 }
 
 export interface ApiClient {
+  login(username: string, password: string): Promise<MeResponse>;
+  logout(): Promise<void>;
   getMe(): Promise<MeResponse>;
   listConversations(includeArchived?: boolean): Promise<Conversation[]>;
   createConversation(title?: string): Promise<Conversation>;

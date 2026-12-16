@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { RemyApp } from "../components/RemyApp";
+import { ApiError } from "../lib/api";
 import type { ChatStreamInput } from "../lib/types";
 import {
   createMockApi,
@@ -343,8 +344,12 @@ describe("RemyApp chat and sessions", () => {
     const user = userEvent.setup();
     const { api } = createMockApi({
       me: makeMe(ownerPerson, {
-        chat: { configured: true, provider: "openai-compatible", model: "chat-model" },
+        chat: { configured: true, provider: "hermes", model: "chat-model" },
         images: { configured: false, provider: null, model: null },
+        connectors: {
+          discord: { configured: true, provider: "discord-rest", model: null },
+          telegram: { configured: false, provider: null, model: null },
+        },
       }),
       conversations: [makeConversation("conv-a", "Settings session")],
     });
@@ -360,11 +365,12 @@ describe("RemyApp chat and sessions", () => {
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
-    expect(screen.getByText("Configured (openai-compatible)")).toBeInTheDocument();
+    expect(screen.getByText("Configured (hermes)")).toBeInTheDocument();
     expect(screen.getByText("chat-model")).toBeInTheDocument();
     expect(screen.getAllByText("Not configured").length).toBeGreaterThan(0);
     expect(screen.getByText(/IMAGE_PROVIDER_API_KEY/)).toBeInTheDocument();
-    expect(screen.getByText(/Connectors \(Discord, Telegram, email\): not configured/)).toBeInTheDocument();
+    expect(screen.getByText("Discord connector: Configured (discord-rest)")).toBeInTheDocument();
+    expect(screen.getByText("Telegram connector: Not configured")).toBeInTheDocument();
 
     const frame = document.querySelector(".app-frame");
     expect(frame).toHaveAttribute("data-theme", "dark");
@@ -379,16 +385,55 @@ describe("RemyApp chat and sessions", () => {
     await user.type(nameInput, "Ada");
     expect(screen.getAllByText("Ada").length).toBeGreaterThan(0);
 
-    const tokenInput = screen.getByLabelText("Access token");
-    await user.type(tokenInput, "super-secret-token-123");
-    await user.click(screen.getByRole("button", { name: "Save token" }));
     const sessionSection = screen
       .getByRole("heading", { name: "Session and security" })
       .closest("section");
     expect(sessionSection).not.toBeNull();
-    expect(within(sessionSection as HTMLElement).getByText("Configured")).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("super-secret-token-123")).not.toBeInTheDocument();
-    expect(document.body.innerHTML).not.toContain("super-secret-token-123");
+    expect(within(sessionSection as HTMLElement).getByText("owner")).toBeInTheDocument();
+    expect(
+      within(sessionSection as HTMLElement).getByText("Password session (HttpOnly cookie)"),
+    ).toBeInTheDocument();
+    expect(within(sessionSection as HTMLElement).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument();
+  });
+
+  it("signs in with username and password and signs out", async () => {
+    const user = userEvent.setup();
+    const { api } = createMockApi({
+      unauthenticated: true,
+      conversations: [makeConversation("conv-a", "Signed in")],
+      login: vi.fn(async (username: string, password: string) => {
+        if (username !== "owner" || password !== "correct-password") {
+          throw new ApiError(401, "Invalid username or password.");
+        }
+        return makeMe();
+      }),
+    });
+    render(<RemyApp api={api} />);
+    expect(
+      await screen.findByRole("heading", { name: "Sign in to your workspace" }),
+    ).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain("Access token");
+
+    await user.type(screen.getByLabelText("Username"), "owner");
+    await user.type(screen.getByLabelText("Password"), "wrong-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid username or password.");
+
+    await user.clear(screen.getByLabelText("Password"));
+    await user.type(screen.getByLabelText("Password"), "correct-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("Start a conversation.")).toBeInTheDocument();
+    expect(api.login).toHaveBeenLastCalledWith("owner", "correct-password");
+    expect(document.body.innerHTML).not.toContain("correct-password");
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(
+      await screen.findByRole("heading", { name: "Sign in to your workspace" }),
+    ).toBeInTheDocument();
+    expect(api.logout).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem("remy.apiToken")).toBeNull();
   });
 
   it("defines responsive CSS rules for drawer navigation and full-screen panels", () => {

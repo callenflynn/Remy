@@ -133,19 +133,15 @@ async function errorDetail(response: Response): Promise<string> {
 
 export class RemyApi implements ApiClient {
   private readonly baseUrl: string;
-  private readonly token: string;
   private readonly fetchImpl: typeof fetch;
 
-  constructor(token = "", options?: { baseUrl?: string; fetchImpl?: typeof fetch }) {
-    this.token = token;
+  constructor(options?: { baseUrl?: string; fetchImpl?: typeof fetch }) {
     this.baseUrl = (options?.baseUrl ?? apiBaseUrl()).replace(/\/+$/, "");
     this.fetchImpl = options?.fetchImpl ?? fetch;
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {
-    const headers: Record<string, string> = { ...(extra ?? {}) };
-    if (this.token) headers.Authorization = `Bearer ${this.token}`;
-    return headers;
+    return { ...(extra ?? {}) };
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -153,6 +149,7 @@ export class RemyApi implements ApiClient {
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         ...init,
+        credentials: "include",
         headers: this.headers(init?.headers as Record<string, string> | undefined),
       });
     } catch (error) {
@@ -176,6 +173,7 @@ export class RemyApi implements ApiClient {
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method: "POST",
+        credentials: "include",
         headers: this.headers({
           "Content-Type": "application/json",
           Accept: "text/event-stream",
@@ -191,6 +189,18 @@ export class RemyApi implements ApiClient {
       throw new ApiError(response.status, await errorDetail(response));
     }
     await consumeSSE(response, onEvent);
+  }
+
+  login(username: string, password: string): Promise<MeResponse> {
+    return this.request<MeResponse>("/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+  }
+
+  async logout(): Promise<void> {
+    await this.request<void>("/v1/auth/logout", { method: "POST" });
   }
 
   getMe(): Promise<MeResponse> {
@@ -414,6 +424,7 @@ export class RemyApi implements ApiClient {
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.baseUrl}/v1/artifacts/${id}/content`, {
+        credentials: "include",
         headers: this.headers(),
         signal,
       });
@@ -430,6 +441,6 @@ export class RemyApi implements ApiClient {
   }
 }
 
-export function createApiClient(token: string): ApiClient {
-  return new RemyApi(token);
+export function createApiClient(): ApiClient {
+  return new RemyApi();
 }

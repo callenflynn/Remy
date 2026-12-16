@@ -1,7 +1,5 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-
 import type { PersonStatus, ProviderStatus } from "../lib/types";
 import type { SessionState } from "../lib/uiTypes";
 
@@ -45,9 +43,7 @@ export function SettingsPanel({
   onThemeChange,
   showArchived,
   onShowArchivedChange,
-  tokenConfigured,
-  onSaveToken,
-  onClearToken,
+  onSignOut,
   activeSession,
   memoryAvailable,
   authNotice,
@@ -60,24 +56,14 @@ export function SettingsPanel({
   onThemeChange: (value: "dark" | "light") => void;
   showArchived: boolean;
   onShowArchivedChange: (value: boolean) => void;
-  tokenConfigured: boolean;
-  onSaveToken: (token: string) => void;
-  onClearToken: () => void;
+  onSignOut: () => void;
   activeSession: SessionState | null;
   memoryAvailable: boolean;
   authNotice?: string | null;
 }) {
-  const [tokenInput, setTokenInput] = useState("");
   const pendingApprovals = activeSession
     ? activeSession.approvals.filter((approval) => approval.status === "pending").length
     : 0;
-
-  function submitToken(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!tokenInput.trim()) return;
-    onSaveToken(tokenInput.trim());
-    setTokenInput("");
-  }
 
   return (
     <div className="panel-section settings-panel">
@@ -204,42 +190,32 @@ export function SettingsPanel({
             <dd>{rankLabel(person)}</dd>
           </div>
           <div>
-            <dt>Access token</dt>
-            <dd>{tokenConfigured ? "Configured" : "Not configured"}</dd>
+            <dt>Authentication</dt>
+            <dd>Password session (HttpOnly cookie)</dd>
           </div>
         </dl>
-        <form className="inline-form" onSubmit={submitToken}>
-          <label className="field-label" htmlFor="access-token">
-            Access token
-          </label>
-          <input
-            aria-label="Access token"
-            autoComplete="off"
-            id="access-token"
-            onChange={(event) => setTokenInput(event.target.value)}
-            placeholder="Enter an API bearer token"
-            type="password"
-            value={tokenInput}
-          />
-          <div className="card-actions">
-            <button className="secondary-button" disabled={!tokenInput.trim()} type="submit">
-              Save token
-            </button>
-            {tokenConfigured ? (
-              <button className="secondary-button" onClick={onClearToken} type="button">
-                Clear token
-              </button>
-            ) : null}
-          </div>
-          <p className="muted">Tokens are sent as Authorization headers and are never displayed after saving.</p>
-        </form>
+        <div className="card-actions">
+          <button className="secondary-button" onClick={onSignOut} type="button">
+            Sign out
+          </button>
+        </div>
       </section>
 
       <section className="settings-block">
         <h3>Connector status</h3>
+        {(["discord", "telegram"] as const).map((name) => {
+          const state = providers.connectors?.[name];
+          const configured = Boolean(state?.configured);
+          return (
+            <p key={name}>
+              {name === "discord" ? "Discord" : "Telegram"} connector:{" "}
+              {configured ? `Configured (${state?.provider ?? name})` : "Not configured"}
+            </p>
+          );
+        })}
         <p className="muted">
-          Connectors (Discord, Telegram, email): not configured. Connector interfaces exist for
-          future phases and connector metadata is never identity proof.
+          Connector tokens stay on the server and are never sent to the browser. Connector
+          metadata is never identity proof.
         </p>
       </section>
     </div>

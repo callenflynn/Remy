@@ -241,9 +241,7 @@ function MessageView({ message, agentName }: { message: UIMessage; agentName: st
 }
 
 export function RemyApp({ api }: { api?: ApiClient }) {
-  const [client, setClient] = useState<ApiClient>(() =>
-    api ?? createApiClient(readStorage("remy.apiToken")),
-  );
+  const [client, setClient] = useState<ApiClient>(() => api ?? createApiClient());
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [authRequired, setAuthRequired] = useState(false);
@@ -266,10 +264,8 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   const [agentName, setAgentName] = useState(
     () => readStorage("remy.agentName") || "the agent",
   );
-  const [tokenConfigured, setTokenConfigured] = useState(
-    () => readStorage("remy.apiToken").length > 0,
-  );
-  const [authTokenInput, setAuthTokenInput] = useState("");
+  const [authUsername, setAuthUsername] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
   const mountedRef = useRef(true);
 
@@ -1095,36 +1091,35 @@ export function RemyApp({ api }: { api?: ApiClient }) {
     writeStorage("remy.theme", nextTheme);
   }
 
-  function handleSaveToken(token: string) {
-    writeStorage("remy.apiToken", token);
-    setTokenConfigured(true);
-    if (!api) {
-      setClient(createApiClient(token));
-    }
-  }
-
-  function handleClearToken() {
-    writeStorage("remy.apiToken", "");
-    setTokenConfigured(false);
-    if (!api) {
-      setClient(createApiClient(""));
-    }
-  }
-
   async function handleAuthGateSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const token = authTokenInput.trim();
-    if (!token) return;
+    if (!authUsername.trim() || !authPassword) return;
     setAuthGateError(null);
-    writeStorage("remy.apiToken", token);
-    setTokenConfigured(true);
-    setAuthTokenInput("");
-    if (api) {
+    try {
+      await client.login(authUsername.trim(), authPassword);
+      setAuthPassword("");
       setAuthRequired(false);
-      setClient(api);
-    } else {
-      setClient(createApiClient(token));
+      await loadWorkspace(client);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        setAuthGateError("Invalid username or password.");
+      } else {
+        setAuthGateError(safeMessage(caught, "Sign in failed."));
+      }
     }
+  }
+
+  async function handleSignOut() {
+    setAppError(null);
+    try {
+      await client.logout();
+    } catch {
+      // The local session is cleared even if the server is unavailable.
+    }
+    setMe(null);
+    setSessions({});
+    setActiveId(null);
+    setAuthRequired(true);
   }
 
   const activeSession = activeId ? sessions[activeId] ?? null : null;
@@ -1134,6 +1129,7 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   const providers: ProviderStatus = me?.providers ?? {
     chat: { configured: false, provider: null, model: null },
     images: { configured: false, provider: null, model: null },
+    connectors: {},
   };
 
   const visibleSessions = useMemo(() => {
@@ -1151,29 +1147,43 @@ export function RemyApp({ api }: { api?: ApiClient }) {
       <div className="auth-gate">
         <form className="auth-card" onSubmit={handleAuthGateSubmit}>
           <p className="eyebrow">Remy</p>
-          <h1>Connect to your workspace</h1>
+          <h1>Sign in to your workspace</h1>
           <p className="muted">
-            Enter an API bearer token. Tokens are stored only in this browser session storage
-            and are never shown again after saving.
+            Use your Remy username and password. Your session is kept in an HttpOnly cookie.
           </p>
-          <label className="field-label" htmlFor="auth-token">
-            Access token
+          <label className="field-label" htmlFor="auth-username">
+            Username
           </label>
           <input
-            aria-label="Access token"
-            autoComplete="off"
-            id="auth-token"
-            onChange={(event) => setAuthTokenInput(event.target.value)}
+            aria-label="Username"
+            autoComplete="username"
+            id="auth-username"
+            onChange={(event) => setAuthUsername(event.target.value)}
+            type="text"
+            value={authUsername}
+          />
+          <label className="field-label" htmlFor="auth-password">
+            Password
+          </label>
+          <input
+            aria-label="Password"
+            autoComplete="current-password"
+            id="auth-password"
+            onChange={(event) => setAuthPassword(event.target.value)}
             type="password"
-            value={authTokenInput}
+            value={authPassword}
           />
           {authGateError ? (
             <div className="panel-error" role="alert">
               {authGateError}
             </div>
           ) : null}
-          <button className="primary-button" disabled={!authTokenInput.trim()} type="submit">
-            Connect
+          <button
+            className="primary-button"
+            disabled={!authUsername.trim() || !authPassword}
+            type="submit"
+          >
+            Sign in
           </button>
         </form>
       </div>
@@ -1190,15 +1200,13 @@ export function RemyApp({ api }: { api?: ApiClient }) {
             authNotice={appError}
             memoryAvailable={memoryAvailable}
             onAgentNameChange={handleAgentNameChange}
-            onClearToken={handleClearToken}
-            onSaveToken={handleSaveToken}
             onShowArchivedChange={setShowArchived}
+            onSignOut={handleSignOut}
             onThemeChange={handleThemeChange}
             person={me.person}
             providers={providers}
             showArchived={showArchived}
             theme={theme}
-            tokenConfigured={tokenConfigured}
           />
         );
       }
@@ -1357,15 +1365,13 @@ export function RemyApp({ api }: { api?: ApiClient }) {
           authNotice={appError}
           memoryAvailable={memoryAvailable}
           onAgentNameChange={handleAgentNameChange}
-          onClearToken={handleClearToken}
-          onSaveToken={handleSaveToken}
           onShowArchivedChange={setShowArchived}
+          onSignOut={handleSignOut}
           onThemeChange={handleThemeChange}
           person={me.person}
           providers={providers}
           showArchived={showArchived}
           theme={theme}
-          tokenConfigured={tokenConfigured}
         />
       );
     }
