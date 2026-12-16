@@ -12,10 +12,12 @@ from src.api.audit import record_audit
 from src.api.migrations import _install_audit_guards, apply_migrations
 from src.api.models import (
     Approval,
+    Artifact,
     AuditEvent,
     Conversation,
     ConversationShare,
     ImmutableAuditError,
+    MemoryRecord,
     Person,
     new_id,
     utc_now,
@@ -593,3 +595,135 @@ async def test_audit_guard_version_order_precedes_later_migrations(database) -> 
     assert versions.index("0004_approvals") < versions.index(
         "0007_approval_expiry"
     )
+
+
+async def test_memory_and_artifact_constraints_and_cascade(seeded) -> None:
+    database = seeded.database
+    now = utc_now()
+    conversation_id = new_id()
+    async with database.Session() as session:
+        session.add(
+            Conversation(
+                id=conversation_id,
+                owner_person_id=seeded.owner_id,
+                title="Constraint conversation",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await session.commit()
+
+    invalid_memory = MemoryRecord(
+        id=new_id(),
+        owner_person_id=seeded.owner_id,
+        conversation_id=conversation_id,
+        created_by_person_id=seeded.owner_id,
+        updated_by_person_id=seeded.owner_id,
+        content="Invalid memory type",
+        memory_type="bogus",
+        importance=1,
+        confidence=0.5,
+        provenance="stated",
+        claim_status="stated",
+        review_state="proposed",
+        state="active",
+        observed_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    async with database.Session() as session:
+        session.add(invalid_memory)
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    orphan_memory = MemoryRecord(
+        id=new_id(),
+        owner_person_id="missing-person",
+        conversation_id=conversation_id,
+        created_by_person_id=seeded.owner_id,
+        updated_by_person_id=seeded.owner_id,
+        content="Orphan memory",
+        memory_type="note",
+        importance=1,
+        confidence=0.5,
+        provenance="stated",
+        claim_status="stated",
+        review_state="proposed",
+        state="active",
+        observed_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    async with database.Session() as session:
+        session.add(orphan_memory)
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    for bad_type, bad_status in (("binary", "ready"), ("text", "complete")):
+        invalid_artifact = Artifact(
+            id=new_id(),
+            owner_person_id=seeded.owner_id,
+            conversation_id=conversation_id,
+            artifact_type=bad_type,
+            title="Invalid artifact",
+            payload_json="{}",
+            provenance="chat",
+            status=bad_status,
+            created_at=now,
+            updated_at=now,
+        )
+        async with database.Session() as session:
+            session.add(invalid_artifact)
+            with pytest.raises(IntegrityError):
+                await session.commit()
+            await session.rollback()
+
+    memory_id = new_id()
+    artifact_id = new_id()
+    async with database.Session() as session:
+        session.add(
+            MemoryRecord(
+                id=memory_id,
+                owner_person_id=seeded.owner_id,
+                conversation_id=conversation_id,
+                created_by_person_id=seeded.owner_id,
+                updated_by_person_id=seeded.owner_id,
+                content="Valid memory",
+                memory_type="fact",
+                importance=2,
+                confidence=0.9,
+                provenance="stated",
+                claim_status="stated",
+                review_state="committed",
+                state="active",
+                observed_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            Artifact(
+                id=artifact_id,
+                owner_person_id=seeded.owner_id,
+                conversation_id=conversation_id,
+                artifact_type="chart",
+                title="Valid chart",
+                payload_json='{"chart_type":"table","columns":["A"],"rows":[[1]]}',
+                provenance="chat",
+                status="ready",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await session.commit()
+
+    async with database.Session() as session:
+        await session.execute(
+            text("DELETE FROM conversations WHERE id = :id"), {"id": conversation_id}
+        )
+        await session.commit()
+    async with database.Session() as session:
+        assert await session.get(MemoryRecord, memory_id) is None
+        assert await session.get(Artifact, artifact_id) is None
