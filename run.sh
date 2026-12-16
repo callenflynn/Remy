@@ -47,7 +47,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-.venv/bin/uvicorn src.api.main:app --host 127.0.0.1 --port 8000 &
+.venv/bin/uvicorn src.api.main:app --host "${REMY_API_HOST:-0.0.0.0}" --port "${REMY_API_PORT:-8000}" &
 API_PID=$!
 
 for _ in {1..60}; do
@@ -65,7 +65,7 @@ if ! curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
   exit 1
 fi
 
-npm run dev:web -- --hostname 127.0.0.1 --port 3000 &
+npm run dev:web -- --hostname "${REMY_WEB_HOST:-0.0.0.0}" --port "${REMY_WEB_PORT:-3000}" &
 WEB_PID=$!
 
 echo "Remy is running at http://localhost:3000"

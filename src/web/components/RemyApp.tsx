@@ -1215,6 +1215,22 @@ export function RemyApp({ api }: { api?: ApiClient }) {
     );
   }
 
+  if (!loading && !me && appError && !authRequired) {
+    return (
+      <div className="auth-gate">
+        <div className="auth-card">
+          <p className="eyebrow">Remy</p>
+          <h1>Remy could not connect</h1>
+          <p className="muted">Start the API with <code>./run.sh</code>, then try again.</p>
+          <div className="panel-error" role="alert">{appError}</div>
+          <button className="primary-button" type="button" onClick={() => void loadWorkspace(client)}>
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (authRequired) {
     return (
       <div className="auth-gate">
