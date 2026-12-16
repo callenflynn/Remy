@@ -31,6 +31,15 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Reject forbidden commit authors
+        run: |
+          if git log --all --format='%ae%n%ce' | grep -Eq '^([0-9]+\+)?remy@users\.noreply\.github\.com$'; then
+            echo 'Found a commit credited to GitHub user remy; use the repository owner identity instead.' >&2
+            exit 1
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5
