@@ -2,7 +2,7 @@
 a better assistant
 
 
-Acknowledgments
+## Acknowledgments
 
 This project originated as a fork of Hermes Agent by Nous Research.
 
