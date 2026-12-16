@@ -18,12 +18,12 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_DB: remy
-          POSTGRES_USER: remy
-          POSTGRES_PASSWORD: remy
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app_local_dev
         ports:
           - "5432:5432"
         options: >-
-          --health-cmd "pg_isready -U remy -d remy"
+          --health-cmd "pg_isready -U app -d remy"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -52,7 +52,7 @@ jobs:
 
       - name: Run backend tests on PostgreSQL
         env:
-          REMY_TEST_DATABASE_URL: postgresql+psycopg://remy:remy@localhost:5432/remy
+          REMY_TEST_DATABASE_URL: postgresql+psycopg://app:app_local_dev@localhost:5432/remy
         run: python -m pytest -q
 
       - name: Compile vendored Hermes core

@@ -54,7 +54,7 @@ Backend tests use a temporary SQLite database by default and apply the same vers
 
 ```bash
 PYTHONPATH=. .venv/bin/python -m pytest -q
-REMY_TEST_DATABASE_URL='postgresql+psycopg://remy:remy@localhost:5432/remy' \
+REMY_TEST_DATABASE_URL='postgresql+psycopg://app:app_local_dev@localhost:5432/remy' \
   PYTHONPATH=. .venv/bin/python -m pytest -q
 .venv/bin/ruff check src tests
 ```

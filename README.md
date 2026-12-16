@@ -36,6 +36,8 @@ Prerequisites: Python 3.11+ (3.12 recommended), Node.js 22, Docker with Compose,
    docker compose up -d
    ```
 
+   If you reused a local PostgreSQL volume created with an older database user, remove it first with `docker compose down -v` and start again.
+
 3. Install Python dependencies, run migrations, and start the API:
 
    ```bash
@@ -66,7 +68,7 @@ Backend tests use SQLite by default. To run them against PostgreSQL, set `REMY_T
 
 ```bash
 PYTHONPATH=. .venv/bin/python -m pytest -q
-REMY_TEST_DATABASE_URL='postgresql+psycopg://remy:remy@localhost:5432/remy' \
+REMY_TEST_DATABASE_URL='postgresql+psycopg://app:app_local_dev@localhost:5432/remy' \
   PYTHONPATH=. .venv/bin/python -m pytest -q
 .venv/bin/ruff check src tests
 ```
