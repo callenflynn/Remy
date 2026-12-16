@@ -205,6 +205,8 @@ class ApprovalCreate(BaseModel):
     resource: str = Field(min_length=1, max_length=256)
     parameters: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(min_length=1, max_length=500)
+    request_id: str | None = Field(default=None, max_length=64)
+    conversation_id: str | None = Field(default=None, max_length=36)
 
 
 class ApprovalDecision(BaseModel):
@@ -228,20 +230,42 @@ class ApprovalOut(BaseModel):
     decision_reason: str | None
     consumed_at: datetime | None
     expired_at: datetime | None = None
+    request_id: str | None = None
+    conversation_id: str | None = None
+    created_audit_event_id: str | None = None
+    decided_audit_event_id: str | None = None
+    consumed_audit_event_id: str | None = None
+    side_effects: str = ""
 
 
 class ActionAuthorize(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["terminal", "external_message"]
+    kind: Literal["terminal", "external_message"] | None = None
+    action: Literal[
+        "terminal.execute",
+        "external_message.send",
+        "file.write",
+        "file.delete",
+        "public.publish",
+    ] | None = None
     target: str | None = Field(default=None, min_length=1, max_length=256)
     channel: str | None = Field(default=None, min_length=1, max_length=64)
     recipient: str | None = Field(default=None, min_length=1, max_length=256)
     command_hash: str | None = Field(default=None, min_length=1, max_length=128)
     content_hash: str | None = Field(default=None, min_length=1, max_length=128)
+    path: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class ActionAuthorizedOut(BaseModel):
     authorized: bool
     action: str
     resource: str
+
+
+class ActionSpecOut(BaseModel):
+    action: str
+    capability: str
+    required_parameters: list[str]
+    approval_required: bool
+    side_effects: str
