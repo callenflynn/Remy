@@ -88,7 +88,7 @@ class FakeStreamGateway:
     def __init__(self, settings) -> None:
         self.settings = settings
 
-    async def stream(self, messages):
+    async def stream(self, messages, **kwargs):
         yield "Hel"
         yield "lo"
 
@@ -97,7 +97,7 @@ class FailingStreamGateway:
     def __init__(self, settings) -> None:
         self.settings = settings
 
-    async def stream(self, messages):
+    async def stream(self, messages, **kwargs):
         yield "partial"
         raise RuntimeError("provider failure sk-secret-value123")
 
@@ -205,7 +205,7 @@ async def test_chat_sse_scoped_envelope_and_conversation_boundary(client, seeded
 async def test_chat_sse_tokens_failure_and_malformed_payloads(
     client, seeded, monkeypatch
 ) -> None:
-    monkeypatch.setattr(chat_module, "OpenAICompatibleGateway", FakeStreamGateway)
+    monkeypatch.setattr(chat_module, "HermesGateway", FakeStreamGateway)
     response = await client.post(
         "/v1/chat/stream",
         json={
@@ -226,7 +226,7 @@ async def test_chat_sse_tokens_failure_and_malformed_payloads(
     assert events[-1]["data"]["terminal"] is True
     assert "event: error" not in response.text
 
-    monkeypatch.setattr(chat_module, "OpenAICompatibleGateway", FailingStreamGateway)
+    monkeypatch.setattr(chat_module, "HermesGateway", FailingStreamGateway)
     failed = await client.post(
         "/v1/chat/stream",
         json={
@@ -267,14 +267,14 @@ async def test_chat_sse_disconnect_cancels_provider_stream(client, seeded, monke
         def __init__(self, settings) -> None:
             self.settings = settings
 
-        async def stream(self, messages):
+        async def stream(self, messages, **kwargs):
             try:
                 yield "first"
                 await asyncio.sleep(30)
             finally:
                 cancelled.set()
 
-    monkeypatch.setattr(chat_module, "OpenAICompatibleGateway", SlowGateway)
+    monkeypatch.setattr(chat_module, "HermesGateway", SlowGateway)
     body = json.dumps({"messages": [{"role": "user", "content": "hello"}]}).encode()
     request_sent = False
     queue: asyncio.Queue[dict] = asyncio.Queue()

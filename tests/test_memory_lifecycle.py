@@ -15,6 +15,7 @@ from tests.support import (
     audit_events,
     auth,
     create_conversation_with_message,
+    drop_table,
     metadata,
     principal_for,
 )
@@ -1018,8 +1019,7 @@ async def test_memory_lifecycle_database_outage_fails_closed(client, seeded) -> 
     conversation_id, message_id = await create_conversation_with_message(
         seeded.database, seeded.owner_id, "Outage", "outage marker"
     )
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE messages")
+    await drop_table(seeded.database, "messages")
     for request in (
         client.get(
             f"/v1/memory/conversations/{conversation_id}/messages",

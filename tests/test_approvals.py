@@ -12,7 +12,7 @@ from src.api.audit import AuditUnavailable
 from src.api.errors import InvalidRequest
 from src.api.models import Approval, utc_now
 from src.api.policy import ApprovalRequest
-from tests.support import audit_events, auth, metadata, principal_for
+from tests.support import audit_events, auth, drop_table, metadata, principal_for
 
 
 async def _request_approval(
@@ -361,8 +361,7 @@ async def test_approval_route_rejects_missing_fields_and_unknown_status(
 async def test_approval_storage_outage_fails_closed_through_production_route(
     client, seeded
 ) -> None:
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE approvals")
+    await drop_table(seeded.database, "approvals")
     response = await client.post(
         "/v1/actions/authorize",
         json={"kind": "terminal", "target": "vm", "command_hash": "hash-one"},

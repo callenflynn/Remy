@@ -444,6 +444,7 @@ class ProviderStateOut(BaseModel):
 class ProviderStatusOut(BaseModel):
     chat: ProviderStateOut
     images: ProviderStateOut
+    connectors: dict[str, ProviderStateOut] = Field(default_factory=dict)
 
 
 class PersonStatusOut(BaseModel):
@@ -458,3 +459,64 @@ class PersonStatusOut(BaseModel):
 class MeOut(BaseModel):
     person: PersonStatusOut
     providers: ProviderStatusOut
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class CredentialSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class CredentialOut(BaseModel):
+    person_id: str
+    username: str
+    updated_at: datetime
+
+
+class CronJobCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    prompt: str = Field(min_length=1, max_length=20_000)
+    schedule: str = Field(min_length=1, max_length=128)
+
+
+class CronJobUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    prompt: str | None = Field(default=None, min_length=1, max_length=20_000)
+    schedule: str | None = Field(default=None, min_length=1, max_length=128)
+    enabled: bool | None = None
+
+
+class CronJobOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    owner_person_id: str
+    name: str
+    prompt: str
+    schedule: str
+    enabled: bool
+    next_run_at: datetime
+    last_run_at: datetime | None
+    last_status: str | None
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CronRunResultOut(BaseModel):
+    job_id: str
+    status: str
+    output: str | None = None
+    next_run_at: datetime | None = None

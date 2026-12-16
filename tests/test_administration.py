@@ -12,6 +12,7 @@ from tests.support import (
     audit_events,
     auth,
     create_conversation_with_message,
+    drop_table,
     metadata,
     principal_for,
 )
@@ -367,8 +368,7 @@ async def test_owner_provisions_people_and_audit_outage_blocks_mutation(
     assert len(events) == 1
     assert metadata(events[0])["subject_id"] == "new-friend"
 
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE audit_events")
+    await drop_table(seeded.database, "audit_events")
     blocked = await client.post(
         "/v1/profiles",
         json={"name": "Should not persist"},

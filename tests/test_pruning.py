@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from src.api.audit import AuditUnavailable
 from src.api.models import MemoryRecord, Person, utc_now
 from src.memory import pruning as pruning_module
-from tests.support import audit_events, auth, metadata
+from tests.support import audit_events, auth, drop_table, metadata
 
 
 async def _conversation(client, token: str = "owner-secret", title: str = "Prune") -> str:
@@ -413,8 +413,7 @@ async def test_prune_audit_and_database_failures_fail_closed(
     assert stored.state == "active"
     assert stored.archived_at is None
 
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE memory_records")
+    await drop_table(seeded.database, "memory_records")
     outage = await client.post(
         "/v1/memory/agent/prune",
         json={

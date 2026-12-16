@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -164,7 +164,11 @@ async def test_conversation_share_expiry_and_recipient_rules(client, seeded) -> 
     share_events = await audit_events(seeded.database, action="conversation.share")
     assert len(share_events) == 1
     share_data = metadata(share_events[0])
-    assert share_data["expires_at"].startswith(share_body["expires_at"])
+    def _utc(value: str) -> datetime:
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+    assert _utc(share_data["expires_at"]) == _utc(share_body["expires_at"])
     assert share_data["scope"] == "conversation"
 
     assert (

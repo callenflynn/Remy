@@ -25,6 +25,50 @@ from src.api.models import (
 from tests.support import audit_events
 
 
+async def _table_names(connection) -> set[str]:
+    if connection.dialect.name == "sqlite":
+        rows = await connection.execute(
+            text("SELECT name FROM sqlite_master WHERE type='table'")
+        )
+        return {row[0] for row in rows}
+    rows = await connection.execute(
+        text(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = current_schema()"
+        )
+    )
+    return {row[0] for row in rows}
+
+
+async def _table_columns(connection, table: str) -> set[str]:
+    if connection.dialect.name == "sqlite":
+        rows = await connection.execute(text(f"PRAGMA table_info({table})"))
+        return {row[1] for row in rows}
+    rows = await connection.execute(
+        text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = :table"
+        ),
+        {"table": table},
+    )
+    return {row[0] for row in rows}
+
+
+async def _index_pairs(connection) -> set[tuple[str, str]]:
+    if connection.dialect.name == "sqlite":
+        rows = await connection.execute(
+            text("SELECT name, tbl_name FROM sqlite_master WHERE type = 'index'")
+        )
+        return {(row[0], row[1]) for row in rows}
+    rows = await connection.execute(
+        text(
+            "SELECT indexname, tablename FROM pg_indexes "
+            "WHERE schemaname = current_schema()"
+        )
+    )
+    return {(row[0], row[1]) for row in rows}
+
+
 async def test_migrations_are_versioned_and_idempotent(database) -> None:
     assert await apply_migrations(database.engine) == []
     async with database.engine.connect() as connection:
@@ -46,12 +90,11 @@ async def test_migrations_are_versioned_and_idempotent(database) -> None:
         "0011_share_expiry",
         "0012_artifacts",
         "0013_conversation_lifecycle",
+        "0014_auth_credentials",
+        "0015_cron_jobs",
     ]
     async with database.engine.connect() as connection:
-        tables = await connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type='table'")
-        )
-        names = {row[0] for row in tables}
+        names = await _table_names(connection)
     assert {
         "people",
         "person_external_identities",
@@ -62,6 +105,9 @@ async def test_migrations_are_versioned_and_idempotent(database) -> None:
         "messages",
         "memory_records",
         "artifacts",
+        "person_credentials",
+        "person_sessions",
+        "cron_jobs",
     } <= names
 
 
@@ -162,6 +208,8 @@ async def test_fresh_migrations_record_audit_guard_in_version_order(
             "0011_share_expiry",
             "0012_artifacts",
             "0013_conversation_lifecycle",
+            "0014_auth_credentials",
+            "0015_cron_jobs",
         ]
     finally:
         await engine.dispose()
@@ -221,18 +269,10 @@ async def test_postgresql_audit_guard_sql_is_well_formed() -> None:
 async def test_later_migrations_create_expected_columns_and_indexes(seeded) -> None:
     database = seeded.database
     async with database.engine.connect() as connection:
-        approval_rows = await connection.execute(text("PRAGMA table_info(approvals)"))
-        approval_columns = {row[1] for row in approval_rows}
-        message_rows = await connection.execute(text("PRAGMA table_info(messages)"))
-        message_columns = {row[1] for row in message_rows}
-        share_rows = await connection.execute(
-            text("PRAGMA table_info(conversation_shares)")
-        )
-        share_columns = {row[1] for row in share_rows}
-        index_rows = await connection.execute(
-            text("SELECT name, tbl_name FROM sqlite_master WHERE type = 'index'")
-        )
-        indexes = {(row[0], row[1]) for row in index_rows}
+        approval_columns = await _table_columns(connection, "approvals")
+        message_columns = await _table_columns(connection, "messages")
+        share_columns = await _table_columns(connection, "conversation_shares")
+        indexes = await _index_pairs(connection)
     assert {
         "requested_by_person_id",
         "action",
@@ -279,14 +319,22 @@ async def test_later_migrations_create_expected_columns_and_indexes(seeded) -> N
         "expires_at",
     } <= share_columns
     async with database.engine.connect() as connection:
-        section_rows = await connection.execute(text("PRAGMA table_info(conversations)"))
-        conversation_columns = {row[1] for row in section_rows}
-        record_rows = await connection.execute(
-            text("PRAGMA table_info(memory_records)")
-        )
-        record_columns = {row[1] for row in record_rows}
-        artifact_rows = await connection.execute(text("PRAGMA table_info(artifacts)"))
-        artifact_columns = {row[1] for row in artifact_rows}
+        conversation_columns = await _table_columns(connection, "conversations")
+        record_columns = await _table_columns(connection, "memory_records")
+        artifact_columns = await _table_columns(connection, "artifacts")
+        credential_columns = await _table_columns(connection, "person_credentials")
+        session_columns = await _table_columns(connection, "person_sessions")
+        cron_columns = await _table_columns(connection, "cron_jobs")
+    assert {
+        "person_id",
+        "username",
+        "password_hash",
+        "password_changed_at",
+        "created_at",
+        "updated_at",
+    } <= credential_columns
+    assert {"id", "person_id", "token_hash", "expires_at", "revoked_at"} <= session_columns
+    assert {"id", "owner_person_id", "prompt", "schedule", "next_run_at"} <= cron_columns
     assert {"archived_at", "deleted_at"} <= conversation_columns
     assert {
         "owner_person_id",
@@ -519,6 +567,8 @@ async def test_migration_sql_shape_is_postgresql_compatible() -> None:
         "0011_share_expiry",
         "0012_artifacts",
         "0013_conversation_lifecycle",
+        "0014_auth_credentials",
+        "0015_cron_jobs",
     ]
     scripts = {
         path.stem: path.read_text(encoding="utf-8") for path in files
@@ -567,6 +617,15 @@ async def test_migration_sql_shape_is_postgresql_compatible() -> None:
     conversation_lifecycle = scripts["0013_conversation_lifecycle"]
     assert "ADD COLUMN archived_at TIMESTAMP WITH TIME ZONE" in conversation_lifecycle
     assert "ADD COLUMN deleted_at TIMESTAMP WITH TIME ZONE" in conversation_lifecycle
+    credentials = scripts["0014_auth_credentials"]
+    assert "CREATE TABLE person_credentials" in credentials
+    assert "password_hash TEXT NOT NULL" in credentials
+    assert "CREATE TABLE person_sessions" in credentials
+    assert "token_hash VARCHAR(64) NOT NULL UNIQUE" in credentials
+    cron_jobs = scripts["0015_cron_jobs"]
+    assert "CREATE TABLE cron_jobs" in cron_jobs
+    assert "REFERENCES people(id) ON DELETE CASCADE" in cron_jobs
+    assert "ix_cron_jobs_due" in cron_jobs
     for version, script in scripts.items():
         for forbidden in (
             "AUTOINCREMENT",

@@ -11,10 +11,14 @@ class ProviderNotConfigured(RuntimeError):
 
 
 def chat_provider_status(settings: Settings) -> dict[str, object]:
-    configured = bool(settings.provider_api_key and settings.provider_model)
+    configured = bool(
+        settings.hermes_enabled
+        and settings.provider_api_key
+        and settings.provider_model
+    )
     return {
         "configured": configured,
-        "provider": "openai-compatible" if configured else None,
+        "provider": "hermes" if configured else None,
         "model": settings.provider_model if configured else None,
     }
 

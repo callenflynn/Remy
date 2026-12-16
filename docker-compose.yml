@@ -3,10 +3,10 @@ services:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: remy
-      POSTGRES_USER: remy
-      POSTGRES_PASSWORD: remy
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app_local_dev
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - remy-postgres:/var/lib/postgresql/data
 

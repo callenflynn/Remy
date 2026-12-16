@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feat/remy-core]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend tests (SQLite and PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: remy
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app_local_dev
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U app -d remy"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[dev,hermes]'
+
+      - name: Lint
+        run: ruff check src tests
+
+      - name: Run backend tests on SQLite
+        run: python -m pytest -q
+
+      - name: Run backend tests on PostgreSQL
+        env:
+          REMY_TEST_DATABASE_URL: postgresql+psycopg://app:app_local_dev@localhost:5432/remy
+        run: python -m pytest -q
+
+      - name: Compile vendored Hermes core
+        run: python -m compileall -q src/core
+
+      - name: Check Hermes import closure
+        env:
+          PYTHONPATH: src/core
+        run: |
+          python - <<'PY'
+          modules = [
+              "hermes_constants",
+              "run_agent",
+              "agent",
+              "tools",
+              "gateway",
+              "persistence",
+              "hermes_cli",
+              "hermes_platform",
+              "hermes_secret_port",
+              "pm",
+              "tui_gateway",
+              "terminal_backends.docker",
+          ]
+          for module in modules:
+              __import__(module)
+          print("Hermes import closure passed")
+          PY
+
+  web:
+    name: Web tests and build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.0"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Run web tests
+        run: npm test
+
+      - name: Type-check web app
+        run: npm run check
+
+      - name: Build web app
+        run: npm run build

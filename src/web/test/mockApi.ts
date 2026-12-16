@@ -67,6 +67,7 @@ export function makeMe(
     providers: {
       chat: providers?.chat ?? { configured: false, provider: null, model: null },
       images: providers?.images ?? { configured: false, provider: null, model: null },
+      connectors: providers?.connectors ?? {},
     },
   };
 }
@@ -200,10 +201,13 @@ export interface MockApiOptions {
   streamArtifact?: ApiClient["streamArtifact"];
   imageResult?: { url: string; mediaType: string };
   retryResult?: (artifact: Artifact) => Artifact;
+  unauthenticated?: boolean;
+  login?: ApiClient["login"];
 }
 
 export function createMockApi(options: MockApiOptions = {}): { api: ApiClient } {
   let counter = 0;
+  let signedIn = !options.unauthenticated;
   const me = options.me ?? makeMe();
   const personId = me.person.id;
   let conversations = [...(options.conversations ?? [])];
@@ -241,7 +245,25 @@ export function createMockApi(options: MockApiOptions = {}): { api: ApiClient } 
   }
 
   const api: ApiClient = {
-    getMe: vi.fn(async () => me),
+    login: vi.fn(async (username: string, password: string) => {
+      if (options.login) {
+        const result = await options.login(username, password);
+        signedIn = true;
+        return result;
+      }
+      if (!username.trim() || password.length < 8) {
+        throw new ApiError(401, "Invalid username or password.");
+      }
+      signedIn = true;
+      return me;
+    }),
+    logout: vi.fn(async () => {
+      signedIn = false;
+    }),
+    getMe: vi.fn(async () => {
+      if (!signedIn) throw new ApiError(401, "Authentication is required.");
+      return me;
+    }),
     listConversations: vi.fn(async (includeArchived = false) =>
       conversations
         .filter((conversation) => includeArchived || !conversation.archived_at)

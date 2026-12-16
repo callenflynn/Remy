@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from src.api.audit import AuditUnavailable
 from src.api.models import MemoryRecord, utc_now
 from src.memory import agent as memory_agent_module
-from tests.support import audit_events, auth, metadata
+from tests.support import audit_events, auth, drop_table, metadata
 
 
 async def _conversation(client, token: str = "owner-secret", title: str = "Memory") -> str:
@@ -468,8 +468,7 @@ async def test_memory_agent_audit_and_database_failures_fail_closed(
     assert stored.content == "existing marker"
     assert stored.state == "active"
 
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE memory_records")
+    await drop_table(seeded.database, "memory_records")
     outage_recent = await client.get(
         "/v1/memory/agent/recent", headers=auth("owner-secret")
     )

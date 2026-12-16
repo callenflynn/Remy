@@ -69,3 +69,10 @@ async def create_conversation_with_message(
 
 def metadata(event: AuditEvent) -> dict[str, Any]:
     return json.loads(event.metadata_json or "{}")
+
+
+async def drop_table(database: SimpleNamespace, table: str) -> None:
+    """Drop a table to simulate storage outage; PostgreSQL needs CASCADE for FKs."""
+    suffix = " CASCADE" if database.engine.dialect.name == "postgresql" else ""
+    async with database.engine.begin() as connection:
+        await connection.exec_driver_sql(f"DROP TABLE {table}{suffix}")

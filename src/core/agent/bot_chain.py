@@ -80,7 +80,11 @@ def on_turn_start(agent: Any, turn_author: Optional[dict], display_kind: Optiona
     if not settings.enabled:
         return
     from gateway.response_filters import is_machinery_display_kind
-    from bots.roster_probe import NO_REPLY_MARKER
+    try:
+        from bots.roster_probe import NO_REPLY_MARKER
+    except ImportError:
+        # Remy stripped the upstream bot runtime; no bot-authored turns exist.
+        return
     now = time.monotonic()
     with _LOCK:
         key = _bound_key(agent)

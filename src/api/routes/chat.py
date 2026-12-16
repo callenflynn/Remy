@@ -12,7 +12,8 @@ from src.api.policy import authorize_memory_read, authorize_public_chat
 from src.api.schemas import ChatRequest
 from src.api.security import Principal, authenticated_principal
 from src.api.sse import sse_event
-from src.gateway.openai_compatible import OpenAICompatibleGateway, ProviderNotConfigured
+from src.gateway.hermes_gateway import GatewayEvent, HermesGateway
+from src.gateway.openai_compatible import ProviderNotConfigured
 
 router = APIRouter(prefix="/v1/chat", tags=["chat"])
 
@@ -31,8 +32,8 @@ async def stream_chat(
             request.conversation_id,
             action="chat.conversation.authorize",
         )
-    await authorize_public_chat(session, principal)
-    gateway = OpenAICompatibleGateway(settings)
+    authorization = await authorize_public_chat(session, principal)
+    gateway = HermesGateway(settings)
     request_id = request.request_id or uuid.uuid4().hex
     scope = {
         "person_id": principal.person_id,
@@ -43,8 +44,16 @@ async def stream_chat(
     async def events() -> AsyncIterator[str]:
         yield sse_event("ready", {"status": "connected"}, **scope)
         try:
-            async for token in gateway.stream(request.messages):
-                yield sse_event("token", {"text": token}, **scope)
+            async for item in gateway.stream(
+                request.messages,
+                principal=principal,
+                capabilities=authorization.capabilities,
+                conversation_id=request.conversation_id,
+            ):
+                if isinstance(item, GatewayEvent):
+                    yield sse_event(item.event, item.data, **scope)
+                else:
+                    yield sse_event("token", {"text": item}, **scope)
         except ProviderNotConfigured as error:
             yield sse_event(
                 "error",
@@ -57,7 +66,7 @@ async def stream_chat(
             )
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - provider failures are intentionally redacted
+        except Exception:  # noqa: BLE001 - provider/agent failures are intentionally redacted
             yield sse_event(
                 "error",
                 {

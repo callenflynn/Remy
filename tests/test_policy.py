@@ -24,7 +24,7 @@ from src.api.policy import (
     authorize_terminal_use,
     authorize_tool_invocation,
 )
-from tests.support import audit_events, metadata, principal_for
+from tests.support import audit_events, drop_table, metadata, principal_for
 
 
 async def _insert_grant(
@@ -295,8 +295,7 @@ async def test_owner_only_grant_and_unknown_capability_are_denied_and_audited(
 
 async def test_missing_grant_storage_denies_rank_one(seeded) -> None:
     principal = await principal_for(seeded.database, seeded.settings, "friend-secret")
-    async with seeded.database.engine.begin() as connection:
-        await connection.exec_driver_sql("DROP TABLE trust_grants")
+    await drop_table(seeded.database, "trust_grants")
     async with seeded.database.Session() as session:
         with pytest.raises(PolicyUnavailable):
             await authorize_calendar_access(session, principal, "primary")
