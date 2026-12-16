@@ -5,8 +5,8 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 ---
 
 <SiteLayout
-  title="Remy AI Agent"
-  description="A personal AI assistant built around YOU."
+  title="The personal AI with memory you control"
+  description="Remy is a personal AI agent for conversation, structured memory, and useful work—built with clear permissions and privacy at the center."
   page="home"
 >
   <style>
@@ -139,12 +139,13 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
 
     <section class="hero wrap">
       <div class="hero-inner">
-        <h1>Built around <span class="accent">you.</span></h1>
+        <p class="eyebrow">A personal AI agent</p>
+        <h1>Your context.<br /><span class="accent">Your agent.</span></h1>
         <p class="lede">
-          Remy is a personal AI assistant for conversation, memory, and tasks.
+          Remy remembers what matters, keeps your context organized, and helps turn conversations into useful work.
         </p>
         <div class="actions">
-          <a class="btn btn-primary" href="https://github.com/callenflynn/Remy">View the repository</a>
+          <a class="btn btn-primary" href="https://github.com/callenflynn/Remy">Explore Remy</a>
           <a class="btn btn-ghost" href={`${base}docs/`}>Read the docs</a>
         </div>
       </div>
@@ -162,26 +163,26 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       </div>
       <div class="wrap explore-grid">
         <div class="explore-intro">
-          <h2>The first version stays small.</h2>
+          <h2>One agent for the work around you.</h2>
           <p>
-            It starts with one conversation and memory that can grow over time.
+            Chat is only the starting point. Remy is designed to carry useful context forward, work across your tools, and keep every action inside clear permission boundaries.
           </p>
         </div>
-        <div class="ideas" aria-label="Planned areas">
+        <div class="ideas" aria-label="What Remy brings together">
           <article class="idea">
-            <span class="idea-number">01 / CONVERSATION</span>
-            <h3>Clean, fast chat</h3>
-            <p>Multiple sessions, active response detail, and a calm interface.</p>
+            <span class="idea-number">01 / CONVERSE</span>
+            <h3>A clear place to think</h3>
+            <p>Focused conversations, multiple sessions, streaming responses, and a calm interface that stays out of the way.</p>
           </article>
           <article class="idea">
-            <span class="idea-number">02 / MEMORY</span>
-            <h3>Structured context</h3>
-            <p>Personal details and relationships organized for quick, relevant recall.</p>
+            <span class="idea-number">02 / REMEMBER</span>
+            <h3>Memory with structure</h3>
+            <p>SQL-backed context with provenance, recent and archived tiers, and controls for correcting, reviewing, and removing what is stored.</p>
           </article>
           <article class="idea">
-            <span class="idea-number">03 / AGENCY</span>
-            <h3>Work beyond chat</h3>
-            <p>Connectors, scheduled tasks, and controlled computer work as the project matures.</p>
+            <span class="idea-number">03 / ACT</span>
+            <h3>Useful work beyond chat</h3>
+            <p>Charts, visual artifacts, connectors, scheduled tasks, and controlled computer work—introduced with approval and auditability built in.</p>
           </article>
         </div>
       </div>
@@ -193,12 +194,11 @@ const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL :
       </div>
       <div class="note-inner">
         <div>
-          <h2>There is more to figure out.</h2>
+          <h2>Personal by design. Controlled by you.</h2>
         </div>
         <p class="note-copy">
-          Remy is still taking shape. The architecture, interface, and scope will
-          change as the work moves from ideas into something people can use.
-          <small>Follow along in the repository for the most current version.</small>
+          Your agent should know your context without treating it as public data. Remy is being built around identity-aware access, explicit permissions, auditable actions, and memory you can inspect and correct.
+          <small>Open source. Built in public. Ready to grow with the way you work.</small>
         </p>
       </div>
     </section>
