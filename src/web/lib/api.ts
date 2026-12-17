@@ -139,7 +139,9 @@ export class RemyApi implements ApiClient {
 
   constructor(options?: { baseUrl?: string; fetchImpl?: typeof fetch }) {
     this.baseUrl = (options?.baseUrl ?? apiBaseUrl()).replace(/\/+$/, "");
-    this.fetchImpl = options?.fetchImpl ?? fetch;
+    // Some browser extensions wrap fetch and require the original global
+    // receiver. Bind the default function before passing it around.
+    this.fetchImpl = options?.fetchImpl ?? globalThis.fetch.bind(globalThis);
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {
