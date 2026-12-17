@@ -1151,8 +1151,20 @@ export function RemyApp({ api }: { api?: ApiClient }) {
 
   async function handleSetupSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (setupForm.password.length < 12 || setupForm.password !== setupPasswordConfirmation) {
-      setSetupError("Use the same password twice; it must be at least 12 characters.");
+    if (!setupForm.agent_name.trim()) {
+      setSetupError("Enter an agent name.");
+      return;
+    }
+    if (setupForm.username.trim().length < 2) {
+      setSetupError("Username must be at least 2 characters.");
+      return;
+    }
+    if (setupForm.password.length < 12) {
+      setSetupError("Password must be at least 12 characters.");
+      return;
+    }
+    if (setupForm.password !== setupPasswordConfirmation) {
+      setSetupError("Password confirmation does not match.");
       return;
     }
     setSetupSubmitting(true);
@@ -1286,9 +1298,10 @@ export function RemyApp({ api }: { api?: ApiClient }) {
           ) : null}
           <label className="field-label" htmlFor="setup-provider-model">Provider model (custom or detected)</label>
           <input id="setup-provider-model" placeholder="e.g. gpt-4o-mini" value={setupForm.provider_model} onChange={(event) => setSetupForm({ ...setupForm, provider_model: event.target.value })} />
+          <p className="muted setup-help">Model detection is optional. If it fails, enter a model name manually or start without provider settings.</p>
           {setupModelsError ? <div className="panel-error" role="alert">{setupModelsError}</div> : null}
           {setupError ? <div className="panel-error" role="alert">{setupError}</div> : null}
-          <button className="primary-button" disabled={setupSubmitting || !setupForm.username.trim() || setupForm.password.length < 12} type="submit">{setupSubmitting ? "Setting up…" : "Start using the agent"}</button>
+          <button className="primary-button" disabled={setupSubmitting} type="submit">{setupSubmitting ? "Setting up…" : "Start using the agent"}</button>
         </form>
       </div>
     );
