@@ -265,13 +265,8 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [showArchived, setShowArchived] = useState(false);
-  const [theme, setTheme] = useState<Theme>(() => {
-    const stored = readStorage("remy.theme");
-    return stored === "light" ? "light" : "dark";
-  });
-  const [agentName, setAgentName] = useState(
-    () => readStorage("remy.agentName") || "Remy",
-  );
+  const [theme, setTheme] = useState<Theme>("dark");
+  const [agentName, setAgentName] = useState("Remy");
   const [authUsername, setAuthUsername] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [setupForm, setSetupForm] = useState<SetupInput>({
@@ -292,6 +287,13 @@ export function RemyApp({ api }: { api?: ApiClient }) {
     const name = agentName.trim() || "Remy";
     document.title = `${name} — Personal agent workspace`;
   }, [agentName]);
+
+  useEffect(() => {
+    const storedTheme = readStorage("remy.theme");
+    if (storedTheme === "light") setTheme("light");
+    const storedAgentName = readStorage("remy.agentName");
+    if (storedAgentName) setAgentName(storedAgentName);
+  }, []);
 
   useEffect(() => {
     sessionsRef.current = sessions;
