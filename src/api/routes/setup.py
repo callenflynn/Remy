@@ -3,7 +3,9 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,10 +17,20 @@ from src.api.db import get_session
 from src.api.errors import InvalidRequest
 from src.api.models import Person, PersonCredential
 from src.api.routes.status import build_me
-from src.api.schemas import MeOut, SetupRequest, SetupStatusOut
+from src.api.schemas import MeOut, SetupModelsOut, SetupModelsRequest, SetupRequest, SetupStatusOut
 from src.api.security import IdentityUnavailable, bootstrap_people
 
 router = APIRouter(prefix="/v1/setup", tags=["setup"])
+
+
+def _models_url(base_url: str) -> str:
+    normalized = base_url.strip().rstrip("/")
+    if not normalized:
+        raise HTTPException(status_code=400, detail="A provider endpoint is required to discover models.")
+    parsed = urlparse(normalized)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Provider endpoint must be an http or https URL.")
+    return f"{normalized}/models"
 
 
 def _dotenv_value(value: str) -> str:
@@ -87,6 +99,36 @@ async def setup_status(
         agent_name=settings.remy_agent_name,
         provider_configured=bool(settings.provider_api_key and settings.provider_model),
     )
+
+
+@router.post("/models", response_model=SetupModelsOut)
+async def discover_models(
+    payload: SetupModelsRequest,
+    settings: Settings = Depends(get_settings),  # noqa: B008
+) -> SetupModelsOut:
+    endpoint = payload.provider_base_url.strip() or settings.provider_base_url
+    headers = {"Accept": "application/json"}
+    if payload.provider_api_key.strip():
+        headers["Authorization"] = f"Bearer {payload.provider_api_key.strip()}"
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            response = await client.get(_models_url(endpoint), headers=headers)
+        response.raise_for_status()
+        body = response.json()
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="The provider model list could not be loaded.") from exc
+
+    raw_models = body.get("data", []) if isinstance(body, dict) else []
+    models = sorted(
+        {
+            item["id"].strip()
+            for item in raw_models
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
+        }
+    )
+    return SetupModelsOut(models=models)
 
 
 @router.post("/complete", response_model=MeOut)

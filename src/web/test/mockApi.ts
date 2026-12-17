@@ -249,6 +249,7 @@ export function createMockApi(options: MockApiOptions = {}): { api: ApiClient } 
   }
 
   const api: ApiClient = {
+    discoverModels: vi.fn(async () => ["mock-model"]),
     getSetupStatus: vi.fn(async (): Promise<SetupStatus> => ({
       setup_required: setupRequired,
       agent_name: "the agent",

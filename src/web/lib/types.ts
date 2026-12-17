@@ -41,6 +41,11 @@ export interface SetupInput {
   provider_base_url: string;
 }
 
+export interface SetupModelsInput {
+  provider_api_key: string;
+  provider_base_url: string;
+}
+
 export interface Conversation {
   id: string;
   owner_person_id: string;
@@ -235,6 +240,7 @@ export interface ArtifactStreamInput {
 }
 
 export interface ApiClient {
+  discoverModels(input: SetupModelsInput): Promise<string[]>;
   getSetupStatus(): Promise<SetupStatus>;
   completeSetup(input: SetupInput): Promise<MeResponse>;
   login(username: string, password: string): Promise<MeResponse>;

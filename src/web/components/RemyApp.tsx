@@ -250,6 +250,9 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   const [authGateError, setAuthGateError] = useState<string | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [setupSubmitting, setSetupSubmitting] = useState(false);
+  const [setupModels, setSetupModels] = useState<string[]>([]);
+  const [setupModelsLoading, setSetupModelsLoading] = useState(false);
+  const [setupModelsError, setSetupModelsError] = useState<string | null>(null);
   const [appError, setAppError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Record<string, SessionState>>({});
   const sessionsRef = useRef(sessions);
@@ -1153,6 +1156,30 @@ export function RemyApp({ api }: { api?: ApiClient }) {
     }
   }
 
+  async function handleDiscoverModels() {
+    if (!setupForm.provider_base_url.trim() && !setupForm.provider_api_key.trim()) {
+      setSetupModelsError("Enter a provider endpoint or API key first.");
+      return;
+    }
+    setSetupModelsLoading(true);
+    setSetupModelsError(null);
+    try {
+      const models = await client.discoverModels({
+        provider_api_key: setupForm.provider_api_key,
+        provider_base_url: setupForm.provider_base_url,
+      });
+      setSetupModels(models);
+      if (models.length > 0 && !setupForm.provider_model.trim()) {
+        setSetupForm((previous) => ({ ...previous, provider_model: models[0] }));
+      }
+      if (models.length === 0) setSetupModelsError("The provider returned no models. You can enter a custom model.");
+    } catch (caught) {
+      setSetupModelsError(safeMessage(caught, "Models could not be loaded. You can enter a custom model."));
+    } finally {
+      if (mountedRef.current) setSetupModelsLoading(false);
+    }
+  }
+
   async function handleSignOut() {
     setAppError(null);
     try {
@@ -1204,10 +1231,23 @@ export function RemyApp({ api }: { api?: ApiClient }) {
           <p className="muted setup-help">Provider fields are optional. Use a custom OpenAI-compatible endpoint or configure one later.</p>
           <label className="field-label" htmlFor="setup-provider-key">Provider API key</label>
           <input id="setup-provider-key" type="password" value={setupForm.provider_api_key} onChange={(event) => setSetupForm({ ...setupForm, provider_api_key: event.target.value })} />
-          <label className="field-label" htmlFor="setup-provider-model">Provider model</label>
-          <input id="setup-provider-model" placeholder="e.g. gpt-4o-mini" value={setupForm.provider_model} onChange={(event) => setSetupForm({ ...setupForm, provider_model: event.target.value })} />
           <label className="field-label" htmlFor="setup-provider-url">Custom provider endpoint</label>
           <input id="setup-provider-url" type="url" placeholder="https://provider.example/v1" value={setupForm.provider_base_url} onChange={(event) => setSetupForm({ ...setupForm, provider_base_url: event.target.value })} />
+          <button className="secondary-button" disabled={setupModelsLoading} type="button" onClick={() => void handleDiscoverModels()}>
+            {setupModelsLoading ? "Detecting models…" : "Detect available models"}
+          </button>
+          {setupModels.length > 0 ? (
+            <label className="field-label" htmlFor="setup-provider-model-select">
+              Detected models
+              <select id="setup-provider-model-select" value={setupModels.includes(setupForm.provider_model) ? setupForm.provider_model : "__custom__"} onChange={(event) => event.target.value !== "__custom__" && setSetupForm({ ...setupForm, provider_model: event.target.value })}>
+                {setupModels.map((model) => <option key={model} value={model}>{model}</option>)}
+                <option value="__custom__">Use a custom model below</option>
+              </select>
+            </label>
+          ) : null}
+          <label className="field-label" htmlFor="setup-provider-model">Provider model (custom or detected)</label>
+          <input id="setup-provider-model" placeholder="e.g. gpt-4o-mini" value={setupForm.provider_model} onChange={(event) => setSetupForm({ ...setupForm, provider_model: event.target.value })} />
+          {setupModelsError ? <div className="panel-error" role="alert">{setupModelsError}</div> : null}
           {setupError ? <div className="panel-error" role="alert">{setupError}</div> : null}
           <button className="primary-button" disabled={setupSubmitting || !setupForm.username.trim() || setupForm.password.length < 12} type="submit">{setupSubmitting ? "Setting up…" : "Start using the agent"}</button>
         </form>

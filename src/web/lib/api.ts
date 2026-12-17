@@ -12,6 +12,7 @@ import type {
   MessageRecord,
   SSEEvent,
   SetupInput,
+  SetupModelsInput,
   SetupStatus,
 } from "./types";
 
@@ -214,6 +215,15 @@ export class RemyApi implements ApiClient {
 
   getSetupStatus(): Promise<SetupStatus> {
     return this.request<SetupStatus>("/v1/setup/status");
+  }
+
+  async discoverModels(input: SetupModelsInput): Promise<string[]> {
+    const result = await this.request<{ models: string[] }>("/v1/setup/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    return result.models;
   }
 
   completeSetup(input: SetupInput): Promise<MeResponse> {

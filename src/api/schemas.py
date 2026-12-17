@@ -498,6 +498,17 @@ class SetupRequest(BaseModel):
     provider_base_url: str = Field(default="", max_length=2048)
 
 
+class SetupModelsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_api_key: str = Field(default="", max_length=4096)
+    provider_base_url: str = Field(default="", max_length=2048)
+
+
+class SetupModelsOut(BaseModel):
+    models: list[str]
+
+
 class CronJobCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
