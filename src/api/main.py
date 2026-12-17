@@ -1,5 +1,6 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from src.api.artifacts import ArtifactNotFound, ArtifactUnavailable
@@ -32,6 +33,15 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["*"],
+)
+
+# TrustedHostMiddleware restricts the Host header to prevent DNS rebinding and
+# host-header attacks. The loopback default plus the configured API host are
+# allowed; everything else is rejected with a 400.
+_trusted_hosts = {"localhost", "127.0.0.1", settings.remy_api_host}
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=sorted(_trusted_hosts),
 )
 
 

@@ -26,12 +26,15 @@ router = APIRouter(prefix="/v1", tags=["auth"])
 
 @router.post("/auth/login", response_model=MeOut)
 async def login(
+    request: Request,
     payload: LoginRequest,
     response: Response,
     session: AsyncSession = Depends(get_session),  # noqa: B008
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> MeOut:
-    person = await auth_service.authenticate(session, payload.username, payload.password)
+    person = await auth_service.authenticate(
+        session, payload.username, payload.password, request=request
+    )
     if person is None:
         await record_audit(
             session,

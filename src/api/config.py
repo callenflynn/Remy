@@ -46,6 +46,14 @@ class Settings(BaseSettings):
     # Worker cron polling interval.
     cron_poll_interval_seconds: int = 60
 
+    # Network exposure. Defaults to loopback-only. Enabling network exposure
+    # requires a one-time setup token so an arbitrary network user cannot claim
+    # the owner account during first-run setup.
+    remy_api_host: str = "127.0.0.1"
+    remy_api_port: int = 8000
+    remy_network_exposure: bool = False
+    remy_setup_token: str | None = None
+
     # VM execution boundary (Incus). Empty instance leaves the bridge unavailable.
     incus_binary: str = "incus"
     incus_instance: str | None = None

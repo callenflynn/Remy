@@ -61,11 +61,28 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-.venv/bin/uvicorn src.api.main:app --host "${REMY_API_HOST:-0.0.0.0}" --port "${REMY_API_PORT:-8000}" &
+API_HOST="${REMY_API_HOST:-127.0.0.1}"
+API_PORT="${REMY_API_PORT:-8000}"
+
+# Refuse to bind to a network-facing host unless network exposure is explicitly
+# enabled and a setup token is configured. This prevents an arbitrary network
+# user from claiming the owner account during first-run setup.
+if [[ "$API_HOST" != "127.0.0.1" && "$API_HOST" != "localhost" ]]; then
+  if [[ "${REMY_NETWORK_EXPOSURE:-false}" != "true" ]]; then
+    echo "Refusing to bind API to $API_HOST: REMY_NETWORK_EXPOSURE must be true for network exposure." >&2
+    exit 1
+  fi
+  if [[ -z "${REMY_SETUP_TOKEN:-}" ]]; then
+    echo "Refusing to bind API to $API_HOST: REMY_SETUP_TOKEN is required for network exposure." >&2
+    exit 1
+  fi
+fi
+
+.venv/bin/uvicorn src.api.main:app --host "$API_HOST" --port "$API_PORT" &
 API_PID=$!
 
 for _ in {1..60}; do
-  if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
+  if curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1; then
     break
   fi
   if ! kill -0 "$API_PID" 2>/dev/null; then
@@ -74,8 +91,8 @@ for _ in {1..60}; do
   fi
   sleep 0.5
 done
-if ! curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
-  echo "API did not become healthy at http://localhost:8000/health" >&2
+if ! curl -fsS "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1; then
+  echo "API did not become healthy at http://127.0.0.1:${API_PORT}/health" >&2
   exit 1
 fi
 

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import ipaddress
 import os
+import socket
 import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +20,33 @@ from src.api.errors import InvalidRequest
 from src.api.models import Person, PersonCredential
 from src.api.routes.status import build_me
 from src.api.schemas import MeOut, SetupModelsOut, SetupModelsRequest, SetupRequest, SetupStatusOut
-from src.api.security import IdentityUnavailable, bootstrap_people
+from src.api.security import IdentityUnavailable, bootstrap_people, _compare
+
+# Private/local IP ranges that provider discovery must not reach unless the
+# owner has explicitly configured a custom local endpoint.
+_PRIVATE_NETWORKS = [
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+]
+
+
+def _is_private_host(host: str) -> bool:
+    """Return True when *host* resolves to a private or loopback address."""
+    try:
+        info = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            addresses = [a[4][0] for a in socket.getaddrinfo(host, 80, type=socket.SOCK_STREAM)]
+        except OSError:
+            return True
+        return any(_is_private_host(addr) for addr in addresses)
+    return any(info in net for net in _PRIVATE_NETWORKS)
 
 router = APIRouter(prefix="/v1/setup", tags=["setup"])
 
@@ -107,6 +135,17 @@ async def discover_models(
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> SetupModelsOut:
     endpoint = payload.provider_base_url.strip() or settings.provider_base_url
+    parsed = urlparse(endpoint)
+    host = parsed.hostname or ""
+    if _is_private_host(host):
+        # Private/local endpoints are only reachable through an explicitly
+        # configured DIRECT_BASE_URL. Discovery through setup must not be used
+        # to probe the local network.
+        if not settings.direct_base_url or endpoint.strip().rstrip("/") != settings.direct_base_url.strip().rstrip("/"):
+            raise HTTPException(
+                status_code=400,
+                detail="Provider model discovery is not allowed for private or local endpoints.",
+            )
     headers = {"Accept": "application/json"}
     if payload.provider_api_key.strip():
         headers["Authorization"] = f"Bearer {payload.provider_api_key.strip()}"
@@ -134,10 +173,20 @@ async def discover_models(
 @router.post("/complete", response_model=MeOut)
 async def complete_setup(
     payload: SetupRequest,
+    request: Request,
     response: Response,
     session: AsyncSession = Depends(get_session),  # noqa: B008
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> MeOut:
+    # Network exposure requires a one-time setup token so an arbitrary network
+    # user cannot claim the owner account during first-run setup.
+    if settings.remy_network_exposure:
+        provided_token = request.headers.get("X-Setup-Token")
+        if not provided_token or not _compare(provided_token, settings.remy_setup_token or ""):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="A valid setup token is required for network-exposed setup.",
+            )
     try:
         await bootstrap_people(session, settings)
         owner = await _owner(session, settings)

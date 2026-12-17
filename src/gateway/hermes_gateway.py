@@ -4,7 +4,9 @@ The vendored Hermes ``AIAgent`` runs in a worker thread because its tool loop is
 synchronous. Text deltas and tool lifecycle callbacks are bridged to the async
 FastAPI SSE route through an asyncio queue. Tools are restricted by Remy
 capabilities and every tool call must pass a fail-closed ``pre_tool_call`` hook
-registered for the specific turn session id.
+registered for the specific turn session id. The hook enforces name-level
+capability allowlisting plus exact-parameter approval for consequential tools
+through ``src.gateway.tool_auth``.
 """
 
 from __future__ import annotations
@@ -20,8 +22,13 @@ from typing import Any
 
 from src.api.config import Settings
 from src.api.schemas import ChatMessage
-from src.api.security import Capability, Principal
+from src.api.security import Capability, Principal, TrustRank
 from src.gateway.openai_compatible import ProviderNotConfigured
+from src.gateway.tool_auth import (
+    authorize_sync,
+    clear_session_auth_state,
+    set_session_auth_state,
+)
 
 _CORE_PATH = Path(__file__).resolve().parents[1] / "core"
 _POLICY_LOCK = threading.Lock()
@@ -92,7 +99,7 @@ def _remy_pre_tool_call(
     session_id: str | None = None,
     **kwargs: Any,
 ) -> dict[str, str] | None:
-    del args, kwargs
+    del kwargs
     with _POLICY_LOCK:
         allowed = _ALLOWED_TOOLS.get(session_id or "")
     if allowed is None or tool_name not in allowed:
@@ -101,6 +108,16 @@ def _remy_pre_tool_call(
             "message": (
                 f"Tool '{tool_name or 'unknown'}' is not authorized by Remy policy "
                 "for this turn."
+            ),
+        }
+
+    # Exact-parameter approval check for consequential tools. Fails closed.
+    decision = authorize_sync(session_id, tool_name, args)
+    if not decision.allowed:
+        return {
+            "action": "block",
+            "message": (
+                f"Tool '{tool_name or 'unknown'}' is not authorized: {decision.reason}"
             ),
         }
     return None
@@ -161,7 +178,11 @@ class HermesGateway:
         user_message, history = _split_messages(messages)
         effective_capabilities = capabilities if capabilities is not None else principal.capabilities
         toolsets = toolsets_for_capabilities(effective_capabilities)
-        session_id = f"remy-turn-{uuid.uuid4().hex}"
+        # Use a stable, conversation-scoped Hermes session id so the same
+        # conversation always resumes the same Hermes session instead of a
+        # throwaway per-turn session. Fall back to a per-turn id when no
+        # conversation_id is provided (e.g. anonymous/public chat).
+        session_id = conversation_id or f"remy-turn-{uuid.uuid4().hex}"
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         agent_holder: dict[str, Any] = {}
@@ -188,7 +209,10 @@ class HermesGateway:
             call_id: Any, tool_name: Any, args: Any, result: Any
         ) -> None:
             del args
-            blocked = isinstance(result, str) and "not authorized by Remy policy" in result
+            blocked = isinstance(result, str) and (
+                "not authorized by Remy policy" in result
+                or "is not authorized:" in result
+            )
             put(
                 "tool_completed",
                 {
@@ -200,6 +224,13 @@ class HermesGateway:
 
         def runner() -> None:
             try:
+                set_session_auth_state(
+                    session_id,
+                    person_id=principal.person_id,
+                    subject_id=principal.subject_id,
+                    rank=principal.rank,
+                    capabilities=principal.capabilities,
+                )
                 _ensure_hermes_path(self.settings)
                 _install_policy_hook()
                 from run_agent import AIAgent
@@ -241,6 +272,7 @@ class HermesGateway:
                 finally:
                     with _POLICY_LOCK:
                         _ALLOWED_TOOLS.pop(session_id, None)
+                    clear_session_auth_state(session_id)
                     try:
                         agent.close()
                     except Exception:  # noqa: BLE001, S110 - cleanup must not hide the result
