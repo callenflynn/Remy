@@ -32,6 +32,14 @@ if grep -qx 'CORS_ORIGINS=http://localhost:3000' .env; then
   echo "Updated local CORS origins for localhost and 127.0.0.1."
 fi
 
+# Older standalone checkouts used the generic name "the agent". Migrate only
+# that exact old default; an intentionally customized agent name is preserved.
+if grep -Eq '^REMY_AGENT_NAME=("the agent"|the agent)$' .env; then
+  sed -i 's#^REMY_AGENT_NAME=.*#REMY_AGENT_NAME="Remy"#' .env
+  chmod 600 .env
+  echo "Updated the legacy agent name to Remy."
+fi
+
 set -a
 # shellcheck disable=SC1091
 source .env
