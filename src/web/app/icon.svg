@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title>Remy</title>
+  <rect width="64" height="64" rx="8" fill="#f28c28"/>
+  <path d="M16 49V15h16.5C42.7 15 49 20.1 49 28.1c0 5.5-3 9.7-8 11.7L50 49H39.5l-8.1-7.6H25V49H16Zm9-15.3h7.1c5.1 0 7.8-1.9 7.8-5.6s-2.7-5.5-7.8-5.5H25v11.1Z" fill="#242321"/>
+</svg>

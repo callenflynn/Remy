@@ -35,8 +35,7 @@ describe("RemyApp chat and sessions", () => {
     render(<RemyApp api={api} />);
 
     expect(await screen.findByText("Start a conversation.")).toBeInTheDocument();
-    expect(screen.getAllByText("the agent").length).toBeGreaterThan(0);
-    expect(screen.queryByText("Remy")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Remy").length).toBeGreaterThan(0);
     expect(screen.getByTestId("provider-summary")).toHaveTextContent(
       "Chat provider: not configured",
     );

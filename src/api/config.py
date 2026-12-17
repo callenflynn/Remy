@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     # Password login and browser sessions. The owner bootstrap credential is only
     # created when REMY_OWNER_PASSWORD is set; it is never written to logs or audit.
-    remy_agent_name: str = "the agent"
+    remy_agent_name: str = "Remy"
     remy_owner_username: str = "owner"
     remy_owner_password: str | None = None
     remy_session_cookie_name: str = "remy_session"

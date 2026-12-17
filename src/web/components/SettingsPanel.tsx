@@ -92,7 +92,7 @@ export function SettingsPanel({
           </label>
         ) : (
           <p className="muted">
-            Agent display name: {agentName.trim() || "the agent"} (owner-managed)
+            Agent display name: {agentName.trim() || "Remy"} (owner-managed)
           </p>
         )}
       </section>

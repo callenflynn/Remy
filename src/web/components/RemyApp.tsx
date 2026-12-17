@@ -269,12 +269,12 @@ export function RemyApp({ api }: { api?: ApiClient }) {
     return stored === "light" ? "light" : "dark";
   });
   const [agentName, setAgentName] = useState(
-    () => readStorage("remy.agentName") || "the agent",
+    () => readStorage("remy.agentName") || "Remy",
   );
   const [authUsername, setAuthUsername] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [setupForm, setSetupForm] = useState<SetupInput>({
-    agent_name: "the agent",
+    agent_name: "Remy",
     username: "",
     password: "",
     provider_api_key: "",
@@ -284,6 +284,11 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   const [setupPasswordConfirmation, setSetupPasswordConfirmation] = useState("");
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    const name = agentName.trim() || "Remy";
+    document.title = `${name} — Personal agent workspace`;
+  }, [agentName]);
 
   useEffect(() => {
     sessionsRef.current = sessions;
@@ -452,6 +457,10 @@ export function RemyApp({ api }: { api?: ApiClient }) {
         const status = await apiClient.getSetupStatus();
         if (!mountedRef.current) return;
         setSetupRequired(status.setup_required);
+        if (status.agent_name.trim()) {
+          setAgentName(status.agent_name);
+          writeStorage("remy.agentName", status.agent_name);
+        }
         if (status.setup_required) {
           setSetupForm((previous) => ({
             ...previous,
@@ -1194,7 +1203,7 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   }
 
   const activeSession = activeId ? sessions[activeId] ?? null : null;
-  const displayName = agentName.trim() || "the agent";
+  const displayName = agentName.trim() || "Remy";
   const memoryAvailable = hasMemoryRead(me);
   const memoryWritable = hasMemoryWrite(me);
   const providers: ProviderStatus = me?.providers ?? {
