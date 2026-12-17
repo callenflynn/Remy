@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 
-import { ApiError, createApiClient } from "../lib/api";
+import { ApiError, apiBaseUrl, createApiClient } from "../lib/api";
 import type {
   ApiClient,
   Approval,
@@ -1222,6 +1222,7 @@ export function RemyApp({ api }: { api?: ApiClient }) {
           <p className="eyebrow">Remy</p>
           <h1>Remy could not connect</h1>
           <p className="muted">Start the API with <code>./run.sh</code>, then try again.</p>
+          <p className="muted">API URL: <code>{apiBaseUrl()}</code></p>
           <div className="panel-error" role="alert">{appError}</div>
           <button className="primary-button" type="button" onClick={() => void loadWorkspace(client)}>
             Try again

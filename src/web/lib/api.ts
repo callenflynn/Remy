@@ -147,16 +147,33 @@ export class RemyApi implements ApiClient {
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    const url = `${this.baseUrl}${path}`;
+    if (process.env.NODE_ENV !== "production") {
+      console.info("[Remy API] request", { method: init?.method ?? "GET", url });
+    }
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      response = await this.fetchImpl(url, {
         ...init,
         credentials: "include",
         headers: this.headers(init?.headers as Record<string, string> | undefined),
       });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") throw error;
+      console.error("[Remy API] network failure", {
+        method: init?.method ?? "GET",
+        url,
+        error,
+        hint: "Check that the API is running and NEXT_PUBLIC_API_URL is reachable from this browser.",
+      });
       throw new ApiError(0, "The API could not be reached.");
+    }
+    if (process.env.NODE_ENV !== "production") {
+      console.info("[Remy API] response", {
+        method: init?.method ?? "GET",
+        url,
+        status: response.status,
+      });
     }
     if (!response.ok) {
       throw new ApiError(response.status, await errorDetail(response));
