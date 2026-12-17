@@ -26,6 +26,12 @@ if grep -qx 'DATABASE_URL=postgresql+psycopg://app:app_local_dev@localhost:5432/
   echo "Updated the legacy PostgreSQL default to local SQLite."
 fi
 
+if grep -qx 'CORS_ORIGINS=http://localhost:3000' .env; then
+  sed -i 's#^CORS_ORIGINS=.*#CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000#' .env
+  chmod 600 .env
+  echo "Updated local CORS origins for localhost and 127.0.0.1."
+fi
+
 set -a
 # shellcheck disable=SC1091
 source .env
