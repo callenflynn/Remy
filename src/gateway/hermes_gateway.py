@@ -247,10 +247,11 @@ class HermesGateway:
                         pass
                 if not isinstance(result, dict):
                     raise AgentRunError("The Hermes agent returned no result.")
+                final_response = result.get("final_response")
                 if (
-                    result.get("completed") is False
-                    or result.get("failed") is True
-                    or (result.get("error") and not result.get("final_response"))
+                    result.get("failed") is True
+                    or (result.get("error") and not final_response)
+                    or (result.get("completed") is False and not final_response)
                 ):
                     raise AgentRunError("The Hermes agent did not complete the request.")
                 put("result", result)

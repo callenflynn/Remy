@@ -1113,12 +1113,23 @@ export function RemyApp({ api }: { api?: ApiClient }) {
     }));
   }
 
-  function handleSend(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function sendActiveDraft() {
     if (!activeSession || activeSession.streaming) return;
     const text = activeSession.draft.trim();
     if (!text) return;
     void startGeneration(activeSession.conversation.id, text, false);
+  }
+
+  function handleSend(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    sendActiveDraft();
+  }
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      sendActiveDraft();
+    }
   }
 
   function handleAgentNameChange(value: string) {
@@ -1878,6 +1889,7 @@ export function RemyApp({ api }: { api?: ApiClient }) {
             <textarea
               aria-label="Message"
               disabled={activeSession.streaming}
+              onKeyDown={handleComposerKeyDown}
               onChange={(event) => {
                 const value = event.target.value;
                 updateSession(activeSession.conversation.id, (session) => ({
