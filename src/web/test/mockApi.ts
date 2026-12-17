@@ -206,6 +206,7 @@ export interface MockApiOptions {
   unauthenticated?: boolean;
   login?: ApiClient["login"];
   setupRequired?: boolean;
+  discoveredModels?: string[];
 }
 
 export function createMockApi(options: MockApiOptions = {}): { api: ApiClient } {
@@ -249,7 +250,7 @@ export function createMockApi(options: MockApiOptions = {}): { api: ApiClient } 
   }
 
   const api: ApiClient = {
-    discoverModels: vi.fn(async () => ["mock-model"]),
+    discoverModels: vi.fn(async () => options.discoveredModels ?? ["mock-model"]),
     getSetupStatus: vi.fn(async (): Promise<SetupStatus> => ({
       setup_required: setupRequired,
       agent_name: "Remy",

@@ -50,6 +50,24 @@ describe("RemyApp chat and sessions", () => {
     expect(screen.getByLabelText("Message")).toBeInTheDocument();
   });
 
+  it("keeps the full prefix when searching detected models by keyboard", async () => {
+    const user = userEvent.setup();
+    const { api } = createMockApi({
+      setupRequired: true,
+      discoveredModels: ["alpha-chat", "abacus-chat", "beta-chat"],
+    });
+    render(<RemyApp api={api} />);
+
+    const providerKey = await screen.findByLabelText("Provider API key");
+    await user.type(providerKey, "test-key");
+    await user.click(screen.getByRole("button", { name: "Detect available models" }));
+    const modelSelect = await screen.findByLabelText("Detected models");
+    await user.click(modelSelect);
+    await user.keyboard("ab");
+
+    expect(modelSelect).toHaveValue("abacus-chat");
+  });
+
   it("isolates sessions and supports search, rename, archive, restore, and delete", async () => {
     const user = userEvent.setup();
     const conversations = [

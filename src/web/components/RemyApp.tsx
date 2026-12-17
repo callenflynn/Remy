@@ -2,6 +2,7 @@
 
 import {
   FormEvent,
+  KeyboardEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -284,6 +285,8 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   const [setupPasswordConfirmation, setSetupPasswordConfirmation] = useState("");
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
   const mountedRef = useRef(true);
+  const modelTypeaheadRef = useRef("");
+  const modelTypeaheadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const name = agentName.trim() || "Remy";
@@ -1189,6 +1192,31 @@ export function RemyApp({ api }: { api?: ApiClient }) {
     }
   }
 
+  function handleSetupModelKeyDown(event: KeyboardEvent<HTMLSelectElement>) {
+    if (event.key.length !== 1 || event.altKey || event.ctrlKey || event.metaKey) return;
+
+    const typed = `${modelTypeaheadRef.current}${event.key}`.toLocaleLowerCase();
+    const match = setupModels.find((model) => model.toLocaleLowerCase().startsWith(typed));
+    const fallbackMatch = match
+      ? null
+      : setupModels.find((model) => model.toLocaleLowerCase().startsWith(event.key.toLocaleLowerCase()));
+    const selected = match ?? fallbackMatch;
+
+    event.preventDefault();
+    modelTypeaheadRef.current = selected
+      ? (match ? typed : event.key.toLocaleLowerCase())
+      : "";
+    if (modelTypeaheadTimerRef.current) clearTimeout(modelTypeaheadTimerRef.current);
+    modelTypeaheadTimerRef.current = setTimeout(() => {
+      modelTypeaheadRef.current = "";
+      modelTypeaheadTimerRef.current = null;
+    }, 800);
+
+    if (selected) {
+      setSetupForm((previous) => ({ ...previous, provider_model: selected }));
+    }
+  }
+
   async function handleSignOut() {
     setAppError(null);
     try {
@@ -1248,7 +1276,7 @@ export function RemyApp({ api }: { api?: ApiClient }) {
           {setupModels.length > 0 ? (
             <label className="field-label" htmlFor="setup-provider-model-select">
               Detected models
-              <select id="setup-provider-model-select" value={setupModels.includes(setupForm.provider_model) ? setupForm.provider_model : "__custom__"} onChange={(event) => event.target.value !== "__custom__" && setSetupForm({ ...setupForm, provider_model: event.target.value })}>
+              <select id="setup-provider-model-select" value={setupModels.includes(setupForm.provider_model) ? setupForm.provider_model : "__custom__"} onKeyDown={handleSetupModelKeyDown} onChange={(event) => event.target.value !== "__custom__" && setSetupForm({ ...setupForm, provider_model: event.target.value })}>
                 {setupModels.map((model) => <option key={model} value={model}>{model}</option>)}
                 <option value="__custom__">Use a custom model below</option>
               </select>
