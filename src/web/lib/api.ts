@@ -27,7 +27,12 @@ export class ApiError extends Error {
 }
 
 export function apiBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
+  const configured = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
+  const localDefaults = new Set(["", "http://localhost:8000", "http://127.0.0.1:8000"]);
+  if (typeof window !== "undefined" && localDefaults.has(configured)) {
+    return `${window.location.protocol}//${window.location.hostname}:8000`;
+  }
+  return configured || "http://localhost:8000";
 }
 
 export function parseSSEFrame(frame: string): SSEEvent | null {
