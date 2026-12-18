@@ -53,6 +53,14 @@ class Settings(BaseSettings):
     remy_api_port: int = 8000
     remy_network_exposure: bool = False
     remy_setup_token: str | None = None
+    # Explicitly allowed HTTP Host values when network exposure is enabled.
+    # Comma-separated list of hostnames/IPs (no port). When empty and network
+    # exposure is enabled, only loopback hosts are accepted — never "*".
+    remy_allowed_hosts: str = ""
+    # Trusted reverse proxies. When set, the direct peer must be one of these
+    # IPs for X-Forwarded-For to be honored for client IP determination.
+    # Comma-separated list of IPs/CIDRs. Empty means never trust forwarded headers.
+    remy_trusted_proxies: str = ""
 
     # VM execution boundary (Incus). Empty instance leaves the bridge unavailable.
     incus_binary: str = "incus"

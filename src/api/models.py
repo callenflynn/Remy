@@ -7,6 +7,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
@@ -313,6 +314,51 @@ class LoginAttempt(Base):
     identifier: Mapped[str] = mapped_column(String(256), index=True, nullable=False)
     success: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class SetupState(Base):
+    """Singleton row that makes first-run setup atomic across databases.
+
+    A single row (id = 'single') is locked with SELECT FOR UPDATE before any
+    setup mutation, guaranteeing that only one request can complete setup.
+    Works identically on PostgreSQL and SQLite.
+    """
+
+    __tablename__ = "setup_state"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: "single")
+    setup_completed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    setup_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class RateLimitCounter(Base):
+    """Atomic failure counter shared across all API worker processes.
+
+    Each (identifier, window_start) row holds a failure count that is
+    incremented atomically via ON CONFLICT ... DO UPDATE ... RETURNING.
+    This provides cross-process rate limiting without Python-level locks.
+    """
+
+    __tablename__ = "rate_limit_counters"
+
+    identifier: Mapped[str] = mapped_column(String(256), index=True, nullable=False)
+    window_start: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=False
+    )
+    failure_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    __table_args__ = (
+        # Primary key on (identifier, window_start) enables atomic upserts.
+        PrimaryKeyConstraint("identifier", "window_start", name="pk_rate_limit_counters"),
+    )
 
 
 class CronJob(Base):

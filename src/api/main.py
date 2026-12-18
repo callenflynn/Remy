@@ -36,9 +36,16 @@ app.add_middleware(
 )
 
 # TrustedHostMiddleware restricts the Host header to prevent DNS rebinding and
-# host-header attacks. The loopback default plus the configured API host are
-# allowed; everything else is rejected with a 400.
+# host-header attacks. Allowed hosts are configured explicitly via
+# REMY_ALLOWED_HOSTS; loopback is always allowed. Network binding
+# (REMY_API_HOST) and allowed HTTP hostnames (REMY_ALLOWED_HOSTS) are separate
+# settings — enabling network exposure does NOT silently accept every Host
+# header.
 _trusted_hosts = {"localhost", "127.0.0.1", settings.remy_api_host}
+if settings.remy_network_exposure and settings.remy_allowed_hosts:
+    _trusted_hosts |= {
+        h.strip() for h in settings.remy_allowed_hosts.split(",") if h.strip()
+    }
 app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=sorted(_trusted_hosts),

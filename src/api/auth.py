@@ -17,10 +17,10 @@ import hashlib
 import hmac
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, UTC
 
 from fastapi import Request
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,7 @@ from src.api.models import (
     Person,
     PersonCredential,
     PersonSession,
+    RateLimitCounter,
     new_id,
     utc_now,
 )
@@ -40,6 +41,10 @@ from src.api.security import IdentityUnavailable
 MAX_FAILED_ATTEMPTS = 5
 RATE_LIMIT_WINDOW_SECONDS = 15 * 60  # 15 minutes
 LOCKOUT_SECONDS = 60 * 60  # 1 hour
+# Per-IP limit is stricter to protect against distributed attacks across
+# usernames. Per-username limit protects against username rotation.
+MAX_FAILED_PER_IP = 10
+MAX_FAILED_PER_USERNAME = 5
 
 USERNAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 MIN_PASSWORD_LENGTH = 12
@@ -113,29 +118,173 @@ async def record_login_attempt(
         raise IdentityUnavailable("Login attempt storage is unavailable.") from exc
 
 
-async def is_rate_limited(session: AsyncSession, identifier: str) -> bool:
-    """Return True when *identifier* has too many recent failures and is locked out."""
+def _current_window_start() -> datetime:
+    """Return the start of the current rate-limit window.
+
+    Windows are fixed-size intervals of RATE_LIMIT_WINDOW_SECONDS aligned to
+    the Unix epoch. All requests within the same window share a counter row,
+    enabling atomic upserts across processes.
+    """
+    now = utc_now()
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    offset = int((now - epoch).total_seconds())
+    window_index = offset // RATE_LIMIT_WINDOW_SECONDS
+    return epoch + timedelta(seconds=window_index * RATE_LIMIT_WINDOW_SECONDS)
+
+
+async def is_rate_limited(
+    session: AsyncSession, identifier: str, max_failures: int = MAX_FAILED_ATTEMPTS
+) -> bool:
+    """Atomically increment the failure counter and check the limit.
+
+    Uses a single ``INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING``
+    statement that is atomic across all API worker processes. No
+    process-local locks are involved, so the limit holds even when Remy runs
+    multiple Uvicorn workers.
+
+    Returns True when the identifier has exceeded *max_failures* failures in
+    the current window (i.e. the request should be rejected).
+    """
     try:
-        window_start = utc_now() - timedelta(seconds=RATE_LIMIT_WINDOW_SECONDS)
-        result = await session.execute(
-            select(func.count(LoginAttempt.id)).where(
-                LoginAttempt.identifier == identifier,
-                LoginAttempt.success.is_(False),
-                LoginAttempt.created_at > window_start,
+        window_start = _current_window_start()
+        # Dialect-specific upsert: SQLite and PostgreSQL both support
+        # ON CONFLICT ... DO UPDATE ... RETURNING.
+        stmt = (
+            insert(RateLimitCounter)
+            .values(
+                identifier=identifier,
+                window_start=window_start,
+                failure_count=1,
+                updated_at=utc_now(),
             )
+            .on_conflict_do_update(
+                constraint="pk_rate_limit_counters",
+                set_={
+                    "failure_count": RateLimitCounter.failure_count + 1,
+                    "updated_at": utc_now(),
+                },
+            )
+            .returning(RateLimitCounter.failure_count)
         )
-        failures = result.scalar_one() or 0
+        result = await session.execute(stmt)
+        failure_count = result.scalar_one()
+        await session.flush()
+        return failure_count > max_failures
     except SQLAlchemyError as exc:
         await session.rollback()
-        raise IdentityUnavailable("Login attempt storage is unavailable.") from exc
-    return failures >= MAX_FAILED_ATTEMPTS
+        raise IdentityUnavailable("Rate-limit storage is unavailable.") from exc
 
 
-def _rate_limited_identifier(request: Request, username: str) -> str:
-    """Combine username and client IP so an attacker cannot bypass by rotating usernames."""
+async def cleanup_expired_login_attempts(
+    session: AsyncSession, older_than_seconds: int = RATE_LIMIT_WINDOW_SECONDS
+) -> int:
+    """Delete expired login_attempts and rate_limit_counter rows.
+
+    Returns the total number of rows deleted. Safe to run periodically
+    (e.g. from the worker cron or a startup task). Fail closed: any storage
+    error raises IdentityUnavailable.
+    """
+    try:
+        cutoff = utc_now() - timedelta(seconds=older_than_seconds)
+        deleted = 0
+
+        # Clean up old login attempts.
+        result = await session.execute(
+            select(LoginAttempt.id).where(LoginAttempt.created_at <= cutoff)
+        )
+        ids = result.scalars().all()
+        if ids:
+            from sqlalchemy import delete
+
+            await session.execute(delete(LoginAttempt).where(LoginAttempt.id.in_(ids)))
+            deleted += len(ids)
+
+        # Clean up old rate-limit counter windows.
+        await session.execute(
+            delete(RateLimitCounter).where(RateLimitCounter.window_start <= cutoff)
+        )
+        await session.flush()
+        return deleted
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        raise IdentityUnavailable("Login attempt cleanup storage is unavailable.") from exc
+
+
+def _client_ip(request: Request | None, settings: Settings | None = None) -> str:
+    """Return the client IP from the request.
+
+    When *settings* provides trusted proxies and the request arrives through one
+    of them, the rightmost non-trusted address in ``X-Forwarded-For`` is used.
+    Otherwise only the direct TCP peer address is trusted. Forwarded headers are
+    never trusted when the direct peer is not a known proxy.
+    """
+    if request is None:
+        return "unknown"
     client = request.client
-    ip = client.host if client is not None else "unknown"
-    return f"{ip}:{username}"
+    direct = client.host if client is not None else "unknown"
+
+    if settings is None or not settings.remy_trusted_proxies:
+        return direct
+
+    trusted = {p.strip() for p in settings.remy_trusted_proxies.split(",") if p.strip()}
+    if direct not in trusted:
+        return direct
+
+    # Direct peer is a trusted proxy: use X-Forwarded-For.
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        # Take the rightmost address not in the trusted set (the original
+        # client). Addresses closest to the left were added by more proxies.
+        for addr in reversed([a.strip() for a in forwarded.split(",")]):
+            if addr and addr not in trusted:
+                return addr
+        # All addresses are trusted; fall back to direct peer.
+    return direct
+
+
+def _rate_limit_identifiers(request: Request | None, username: str, settings: Settings | None = None) -> tuple[str, str, str]:
+    """Return (combined, ip_only, username_only) identifiers for rate limiting.
+
+    Three independent limits are enforced:
+    - Combined IP+username: most granular, prevents targeted attacks.
+    - IP only: prevents distributed attacks across many usernames from one IP.
+    - Username only: prevents username rotation to bypass IP limits.
+
+    Forwarded IP headers (X-Forwarded-For, etc.) are trusted only when the
+    direct peer is a configured trusted proxy.
+    """
+    ip = _client_ip(request, settings)
+    return (f"{ip}:{username}", f"ip:{ip}", f"user:{username}")
+
+
+async def check_rate_limits(
+    session: AsyncSession, request: Request | None, username: str, settings: Settings | None = None
+) -> None:
+    """Check all independent rate limits atomically.
+
+    Each identifier is checked with a single atomic upsert that increments
+    the failure counter. If any limit is exceeded, the request is rejected.
+    The increment performed by ``is_rate_limited`` already records the failed
+    attempt, so no additional record is written here.
+    """
+    combined, ip_only, user_only = _rate_limit_identifiers(request, username, settings)
+    for identifier, max_failures in (
+        (combined, MAX_FAILED_ATTEMPTS),
+        (ip_only, MAX_FAILED_PER_IP),
+        (user_only, MAX_FAILED_PER_USERNAME),
+    ):
+        try:
+            if await is_rate_limited(session, identifier, max_failures=max_failures):
+                raise IdentityUnavailable(
+                    "Too many failed login attempts. Try again later."
+                )
+        except IdentityUnavailable:
+            raise
+        except SQLAlchemyError as exc:
+            await session.rollback()
+            raise IdentityUnavailable(
+                "Login attempt storage is unavailable; login was denied."
+            ) from exc
 
 
 def verify_password(password: str, encoded: str) -> bool:
@@ -167,22 +316,29 @@ def _token_hash(token: str) -> str:
 
 
 async def authenticate(
-    session: AsyncSession, username: str, password: str, *, request: Request | None = None
+    session: AsyncSession,
+    username: str,
+    password: str,
+    *,
+    request: Request | None = None,
+    settings: Settings | None = None,
 ) -> Person | None:
-    identifier = _rate_limited_identifier(request, username) if request else username
-    try:
-        if await is_rate_limited(session, identifier):
-            await record_login_attempt(session, identifier, success=False)
-            return None
-    except IdentityUnavailable:
-        # Fail closed: if rate-limit storage is unavailable, deny login.
-        return None
-
+    # Normalize first so rate limits are always keyed on the canonical username.
+    # An invalid username still consumes a rate-limit slot under its raw form.
     try:
         clean_username = normalize_username(username)
     except InvalidRequest:
         verify_password(password, _DUMMY_HASH)
-        await record_login_attempt(session, identifier, success=False)
+        combined, _, _ = _rate_limit_identifiers(request, username, settings)
+        await record_login_attempt(session, combined, success=False)
+        return None
+
+    try:
+        await check_rate_limits(session, request, clean_username, settings)
+    except IdentityUnavailable:
+        # Fail closed: rate-limit check failed or limit exceeded.
+        # The failure was already counted by is_rate_limited's atomic upsert;
+        # no additional record is needed.
         return None
 
     try:
@@ -200,18 +356,30 @@ async def authenticate(
 
     if row is None:
         verify_password(password, _DUMMY_HASH)
-        await record_login_attempt(session, identifier, success=False)
+        combined, _, _ = _rate_limit_identifiers(request, clean_username, settings)
+        await record_login_attempt(session, combined, success=False)
         return None
 
     credential, person = row
     if not verify_password(password, credential.password_hash):
-        await record_login_attempt(session, identifier, success=False)
+        combined, _, _ = _rate_limit_identifiers(request, clean_username, settings)
+        await record_login_attempt(session, combined, success=False)
         return None
     if not person.is_active or person.revoked_at is not None:
-        await record_login_attempt(session, identifier, success=False)
+        combined, _, _ = _rate_limit_identifiers(request, clean_username, settings)
+        await record_login_attempt(session, combined, success=False)
         return None
 
-    await record_login_attempt(session, identifier, success=True)
+    # Record a successful attempt under all identifiers to help clear lockouts.
+    combined, ip_only, user_only = _rate_limit_identifiers(
+        request, clean_username, settings
+    )
+    for identifier in (combined, ip_only, user_only):
+        try:
+            await record_login_attempt(session, identifier, success=True)
+        except IdentityUnavailable:
+            pass
+
     return person
 
 

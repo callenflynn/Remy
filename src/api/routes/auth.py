@@ -33,7 +33,7 @@ async def login(
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> MeOut:
     person = await auth_service.authenticate(
-        session, payload.username, payload.password, request=request
+        session, payload.username, payload.password, request=request, settings=settings
     )
     if person is None:
         await record_audit(
