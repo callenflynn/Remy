@@ -163,6 +163,92 @@ class _PinnedIPBackend(httpcore.AsyncNetworkBackend):
         await self._backend.sleep(seconds)
 
 
+class _PinnedIPTransport(httpx.AsyncBaseTransport):
+    """HTTPX transport that connects to a pre-validated IP via httpcore.
+
+    This transport creates an httpcore connection pool with a custom network backend
+    that pins the TCP connection to a validated IP address while preserving the
+    original hostname for TLS SNI and certificate verification.
+    """
+
+    def __init__(
+        self,
+        ip: ipaddress._BaseAddress,
+        port: int | None,
+        ssl_context: _ssl.SSLContext,
+        retries: int = 0,
+    ):
+        self._ip = ip
+        self._port = port
+        self._ssl_context = ssl_context
+        self._retries = retries
+        # Create the httpcore connection pool with our custom network backend.
+        # The pool handles connection reuse, keep-alive, and TLS.
+        self._pool = httpcore.AsyncConnectionPool(
+            network_backend=_PinnedIPBackend(ip=ip, port=port),
+            ssl_context=ssl_context,
+            retries=retries,
+            # Disable keep-alive for setup requests to ensure fresh connections.
+            # This is a one-shot request, so pooling isn't beneficial.
+            keepalive_expiry=None,
+        )
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        # Build an httpcore request from the HTTPX request.
+        # The URL already contains the original hostname, so httpcore will use it
+        # for SNI and certificate verification.
+        httpcore_request = httpcore.Request(
+            method=request.method,
+            url=(request.url.scheme, request.url.host, request.url.port, request.url.full_path),
+            headers=request.headers.raw,
+            content=request.stream,
+            extensions=request.extensions,
+        )
+
+        try:
+            httpcore_response = await self._pool.handle_async_request(httpcore_request)
+        except httpcore.ConnectError as exc:
+            # Map httpcore connection errors to HTTPX transport errors.
+            raise httpx.ConnectError(str(exc)) from exc
+        except httpcore.ConnectTimeout as exc:
+            raise httpx.ConnectTimeout(str(exc)) from exc
+        except httpcore.ReadTimeout as exc:
+            raise httpx.ReadTimeout(str(exc)) from exc
+        except httpcore.WriteTimeout as exc:
+            raise httpx.WriteTimeout(str(exc)) from exc
+        except httpcore.PoolTimeout as exc:
+            raise httpx.PoolTimeout(str(exc)) from exc
+        except httpcore.ProtocolError as exc:
+            raise httpx.ProtocolError(str(exc)) from exc
+        except httpcore.UnsupportedProtocol as exc:
+            raise httpx.UnsupportedProtocol(str(exc)) from exc
+        except httpcore.TooManyRedirects as exc:
+            raise httpx.TooManyRedirects(str(exc)) from exc
+        except httpcore.RedirectLoop as exc:
+            raise httpx.RedirectLoop(str(exc)) from exc
+        except httpcore.ConnectTimeout as exc:
+            raise httpx.ConnectTimeout(str(exc)) from exc
+        except httpcore.ReadTimeout as exc:
+            raise httpx.ReadTimeout(str(exc)) from exc
+        except httpcore.WriteTimeout as exc:
+            raise httpx.WriteTimeout(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - catch-all for httpcore errors
+            raise httpx.TransportError(str(exc)) from exc
+
+        # Convert httpcore response to HTTPX response.
+        # Use AsyncByteStream to preserve streaming behavior.
+        return httpx.Response(
+            status_code=httpcore_response.status_code,
+            headers=httpcore_response.headers,
+            content=httpcore_response.stream,
+            extensions=httpcore_response.extensions,
+            request=request,
+        )
+
+    async def aclose(self) -> None:
+        await self._pool.aclose()
+
+
 def _models_url(endpoint: str) -> str:
     """Build the /models URL keeping the original hostname.
 
@@ -347,7 +433,7 @@ async def discover_models(
     # Build the models URL keeping the original hostname. httpx sets the Host
     # header from the URL, and httpcore uses the hostname for TLS SNI and
     # certificate verification. The TCP connection goes to the pinned IP via
-    # _PinnedIPBackend, bypassing DNS resolution after validation.
+    # _PinnedIPTransport, bypassing DNS resolution after validation.
     models_url = _models_url(endpoint)
     headers = {"Accept": "application/json", "Host": host}
     if payload.provider_api_key.strip():
@@ -356,10 +442,11 @@ async def discover_models(
     # Full certificate chain validation AND hostname verification. The hostname
     # in the URL matches the certificate the server presents for that hostname;
     # we connect to the IP at the TCP layer, but TLS authenticates the hostname.
-    transport = httpx.AsyncHTTPTransport(
+    transport = _PinnedIPTransport(
+        ip=pinned_ip,
+        port=parsed.port,
+        ssl_context=ssl_context,
         retries=0,
-        verify=ssl_context,
-        network_backend=_PinnedIPBackend(ip=pinned_ip, port=parsed.port),
     )
     try:
         async with httpx.AsyncClient(
@@ -375,6 +462,8 @@ async def discover_models(
         raise
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="The provider model list could not be loaded.") from exc
+    finally:
+        await transport.aclose()
 
     raw_models = body.get("data", []) if isinstance(body, dict) else []
     models = sorted(
