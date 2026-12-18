@@ -22,7 +22,7 @@ from typing import Any
 
 from src.api.config import Settings
 from src.api.schemas import ChatMessage
-from src.api.security import Capability, Principal, TrustRank
+from src.api.security import Capability, Principal
 from src.gateway.openai_compatible import ProviderNotConfigured
 from src.gateway.tool_auth import (
     authorize_sync,

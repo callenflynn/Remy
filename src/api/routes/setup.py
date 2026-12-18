@@ -11,17 +11,18 @@ from __future__ import annotations
 import ipaddress
 import os
 import socket
+import ssl as _ssl
 import tempfile
 import threading
 import time
 from collections import defaultdict
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import httpx
 import httpcore
-import ssl as _ssl
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -85,7 +86,7 @@ def _is_private_host(host: str) -> bool:
         addresses = _resolve_host_ips(host)
         if not addresses:
             return True
-        return all(_is_private_ip(addr) for addr in addresses)
+        return any(_is_private_ip(addr) for addr in addresses)
     return _is_private_ip(ip)
 
 
@@ -163,6 +164,39 @@ class _PinnedIPBackend(httpcore.AsyncNetworkBackend):
         await self._backend.sleep(seconds)
 
 
+class _HttpcoreResponseStream(httpx.AsyncByteStream):
+    """Adapter that wraps an httpcore response stream as an HTTPX AsyncByteStream.
+
+    This adapter:
+    - Iterates over the underlying httpcore response stream without buffering.
+    - Forwards response bytes as they arrive.
+    - Closes the underlying stream when HTTPX closes the response (via aclose).
+    - Handles cancellation and errors by closing the underlying stream.
+    - Avoids connection leaks by ensuring the stream is always closed.
+    """
+
+    def __init__(self, httpcore_stream: httpcore.AsyncByteStream) -> None:
+        self._stream = httpcore_stream
+        self._closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        try:
+            async for chunk in self._stream:
+                yield chunk
+        except BaseException:
+            # On any error (including cancellation), ensure the stream is closed.
+            await self.aclose()
+            raise
+        finally:
+            # Normal completion - close the underlying stream.
+            await self.aclose()
+
+    async def aclose(self) -> None:
+        if not self._closed:
+            self._closed = True
+            await self._stream.aclose()
+
+
 class _PinnedIPTransport(httpx.AsyncBaseTransport):
     """HTTPX transport that connects to a pre-validated IP via httpcore.
 
@@ -197,9 +231,18 @@ class _PinnedIPTransport(httpx.AsyncBaseTransport):
         # Build an httpcore request from the HTTPX request.
         # The URL already contains the original hostname, so httpcore will use it
         # for SNI and certificate verification.
+        # Construct full path including query string.
+        full_path = request.url.path
+        if request.url.query:
+            full_path = f"{full_path}?{request.url.query}"
+        # Build the URL string for httpcore (preserving original hostname for SNI)
+        url_str = f"{request.url.scheme}://{request.url.host}"
+        if request.url.port:
+            url_str += f":{request.url.port}"
+        url_str += full_path
         httpcore_request = httpcore.Request(
             method=request.method,
-            url=(request.url.scheme, request.url.host, request.url.port, request.url.full_path),
+            url=url_str,
             headers=request.headers.raw,
             content=request.stream,
             extensions=request.extensions,
@@ -226,21 +269,16 @@ class _PinnedIPTransport(httpx.AsyncBaseTransport):
             raise httpx.TooManyRedirects(str(exc)) from exc
         except httpcore.RedirectLoop as exc:
             raise httpx.RedirectLoop(str(exc)) from exc
-        except httpcore.ConnectTimeout as exc:
-            raise httpx.ConnectTimeout(str(exc)) from exc
-        except httpcore.ReadTimeout as exc:
-            raise httpx.ReadTimeout(str(exc)) from exc
-        except httpcore.WriteTimeout as exc:
-            raise httpx.WriteTimeout(str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001 - catch-all for httpcore errors
+        except Exception as exc:
             raise httpx.TransportError(str(exc)) from exc
 
-        # Convert httpcore response to HTTPX response.
-        # Use AsyncByteStream to preserve streaming behavior.
+        # Convert httpcore response to HTTPX response with proper streaming.
+        # Wrap the httpcore stream in our adapter to ensure correct lifecycle.
+        stream = _HttpcoreResponseStream(httpcore_response.stream)
         return httpx.Response(
-            status_code=httpcore_response.status_code,
+            status_code=httpcore_response.status,
             headers=httpcore_response.headers,
-            content=httpcore_response.stream,
+            stream=stream,
             extensions=httpcore_response.extensions,
             request=request,
         )
@@ -249,8 +287,10 @@ class _PinnedIPTransport(httpx.AsyncBaseTransport):
         await self._pool.aclose()
 
 
-def _models_url(endpoint: str) -> str:
+def _models_url(endpoint: str) -> tuple[str, str, int]:
     """Build the /models URL keeping the original hostname.
+
+    Returns (url, host_header_value, port).
 
     The hostname is preserved in the URL so that httpx sets the correct ``Host``
     header and httpcore uses it for TLS SNI and certificate verification. The
@@ -262,7 +302,48 @@ def _models_url(endpoint: str) -> str:
     parsed = urlparse(normalized)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise HTTPException(status_code=400, detail="Provider endpoint must be an http or https URL.")
-    return f"{normalized}/models"
+    # Reject URLs with embedded credentials (user:pass@host)
+    if parsed.username or parsed.password:
+        raise HTTPException(
+            status_code=400,
+            detail="Provider endpoint must not contain embedded credentials.",
+        )
+
+    # Build the full URL with /models path
+    url = f"{normalized}/models"
+
+    # Construct the correct Host header value (includes port for non-standard ports)
+    # For IPv6 literals, parsed.hostname strips brackets; we need to preserve them for Host header
+    hostname = parsed.hostname or ""
+    # Check if the original netloc was an IPv6 literal (starts with '[')
+    netloc = parsed.netloc
+    if netloc.startswith("["):
+        # IPv6 literal: extract host with brackets for Host header
+        # netloc format: [::1]:port or [::1]
+        if "]" in netloc:
+            bracket_end = netloc.index("]")
+            host_for_header = netloc[:bracket_end + 1]
+            # Check for port after ]
+            if len(netloc) > bracket_end + 1 and netloc[bracket_end + 1] == ":":
+                port = int(netloc[bracket_end + 2:])
+            else:
+                port = None
+        else:
+            host_for_header = hostname
+            port = parsed.port
+    else:
+        host_for_header = hostname
+        port = parsed.port
+
+    default_port = 443 if parsed.scheme == "https" else 80
+    effective_port = port if port is not None else default_port
+
+    if port is not None and port != default_port:
+        host_header = f"{host_for_header}:{port}"
+    else:
+        host_header = host_for_header
+
+    return url, host_header, effective_port
 
 
 router = APIRouter(prefix="/v1/setup", tags=["setup"])
@@ -434,8 +515,8 @@ async def discover_models(
     # header from the URL, and httpcore uses the hostname for TLS SNI and
     # certificate verification. The TCP connection goes to the pinned IP via
     # _PinnedIPTransport, bypassing DNS resolution after validation.
-    models_url = _models_url(endpoint)
-    headers = {"Accept": "application/json", "Host": host}
+    models_url, host_header, _ = _models_url(endpoint)
+    headers = {"Accept": "application/json", "Host": host_header}
     if payload.provider_api_key.strip():
         headers["Authorization"] = f"Bearer {payload.provider_api_key.strip()}"
     ssl_context = _ssl.create_default_context()
@@ -509,11 +590,19 @@ async def complete_setup(
     # together in one transaction; any failure rolls back the claim.
     try:
         # Ensure the singleton row exists (idempotent).
-        await session.execute(
-            insert(SetupState).values(id="single", setup_completed=False).on_conflict_do_nothing(
-                index_elements=["id"]
+        # Use SQLite-compatible INSERT OR IGNORE; works on both SQLite and PostgreSQL
+        # when using the appropriate dialect-specific syntax.
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+        if session.bind.dialect.name == "sqlite":
+            await session.execute(
+                sqlite_insert(SetupState).values(id="single", setup_completed=False).prefix_with("OR IGNORE")
             )
-        )
+        else:
+            await session.execute(
+                insert(SetupState).values(id="single", setup_completed=False).on_conflict_do_nothing(
+                    index_elements=["id"]
+                )
+            )
         await session.flush()
 
         # Atomically claim the setup transition. Only one request can observe

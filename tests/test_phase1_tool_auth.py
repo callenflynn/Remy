@@ -8,16 +8,22 @@ All Hermes and provider calls are mocked.
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+try:
+    import hermes_cli  # noqa: F401
+
+    _HAS_HERMES_CLI = True
+except ImportError:
+    _HAS_HERMES_CLI = False
+
 from src.api.config import Settings
-from src.api.models import Person, utc_now
 from src.api.security import Principal, TrustRank
 from src.gateway.hermes_gateway import HermesGateway
 from src.gateway.tool_auth import (
-    APPROVAL_REQUIRED_TOOLS,
+    OWNER_ONLY_TOOLS,
     authorize_sync,
     clear_session_auth_state,
     set_session_auth_state,
@@ -37,7 +43,7 @@ async def test_tool_callback_denied_without_auth_state(seeded):
         provider_model="test-model",
         remy_owner_subject_id="owner",
     )
-    gateway = _make_gateway(settings)
+    _make_gateway(settings)
 
     # No session auth state set at all
     decision = authorize_sync(
@@ -119,8 +125,6 @@ async def test_conversation_id_cannot_grant_authority(seeded):
 
 async def test_exact_parameter_binding_for_terminal(seeded):
     """Terminal approval is bound to exact target and command hash."""
-    from src.api.approvals import PersistentApprovalService
-    from src.api.policy import ApprovalRequest
 
     set_session_auth_state(
         "session-exact",
@@ -172,6 +176,7 @@ async def test_process_manage_is_owner_only(seeded):
 # Hermes gateway integration (mocked)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skipif(not _HAS_HERMES_CLI, reason="hermes_cli not installed")
 async def test_gateway_sets_and_clears_auth_state(seeded):
     """HermesGateway sets auth state before agent run and clears it after."""
     settings = Settings(
@@ -180,7 +185,7 @@ async def test_gateway_sets_and_clears_auth_state(seeded):
         provider_model="test-model",
         remy_owner_subject_id="owner",
     )
-    gateway = _make_gateway(settings)
+    _make_gateway(settings)
 
     principal = Principal(
         person_id=seeded.owner_id,
@@ -191,7 +196,6 @@ async def test_gateway_sets_and_clears_auth_state(seeded):
     )
 
     from src.gateway.tool_auth import get_session_auth_state
-    from tests.support import principal_for
 
     # Mock the agent's run_conversation to avoid needing a real provider
     with patch.object(
@@ -199,7 +203,7 @@ async def test_gateway_sets_and_clears_auth_state(seeded):
     ), patch(
         "src.gateway.hermes_gateway._install_policy_hook", return_value=None
     ), patch(
-        "run_agent.AIAgent"
+        "src.core.run_agent.AIAgent"
     ) as mock_agent_class:
         mock_agent = MagicMock()
         mock_agent.run_conversation.return_value = {
@@ -238,7 +242,7 @@ async def test_gateway_session_id_is_conversation_scoped(seeded):
         provider_model="test-model",
         remy_owner_subject_id="owner",
     )
-    gateway = HermesGateway(settings)
+    HermesGateway(settings)
 
     conversation_id, _ = await create_conversation_with_message(
         seeded.database, seeded.owner_id, "test", "hello"
@@ -276,7 +280,6 @@ async def test_contextvar_concurrent_same_thread(seeded):
     """Two concurrent async tasks on the same thread do not leak identity."""
     from src.gateway.tool_auth import (
         _auth_state_var,
-        authorize_sync,
         clear_session_auth_state,
         set_session_auth_state,
     )
@@ -407,7 +410,6 @@ async def test_contextvar_missing_context_denied(seeded):
 async def test_contextvar_session_id_mismatch_denied(seeded):
     """Session ID mismatch between ContextVar and request is denied."""
     from src.gateway.tool_auth import (
-        _auth_state_var,
         authorize_sync,
         clear_session_auth_state,
         set_session_auth_state,
@@ -432,6 +434,7 @@ async def test_contextvar_session_id_mismatch_denied(seeded):
 async def test_contextvar_worker_thread_propagation(seeded):
     """ContextVar propagates to a worker thread (simulating Hermes hook dispatch)."""
     import threading
+
     from src.gateway.tool_auth import (
         _auth_state_var,
         authorize_sync,
@@ -479,7 +482,6 @@ async def test_contextvar_cancellation(seeded):
     """ContextVar is cleaned up even when the task is cancelled."""
     from src.gateway.tool_auth import (
         _auth_state_var,
-        authorize_sync,
         clear_session_auth_state,
         set_session_auth_state,
     )
@@ -511,9 +513,11 @@ async def test_contextvar_cancellation(seeded):
 
 
 async def test_authorize_sync_concurrent_calls_isolated(seeded):
-    """Concurrent authorize_sync calls with different sessions are isolated."""
+    """Concurrent authorization calls with different sessions are isolated."""
     from src.gateway.tool_auth import (
-        authorize_sync,
+        SessionFactory,
+        _async_authorize,
+        _SessionAuthState,
         clear_session_auth_state,
         set_session_auth_state,
     )
@@ -521,6 +525,13 @@ async def test_authorize_sync_concurrent_calls_isolated(seeded):
     results: list[tuple[str, bool]] = []
 
     async def make_auth_call(session_id: str, person_id: str, rank: TrustRank):
+        state = _SessionAuthState(
+            session_id=session_id,
+            person_id=person_id,
+            subject_id=f"subject-{session_id}",
+            rank=rank,
+            capabilities=frozenset({rank}),
+        )
         set_session_auth_state(
             session_id,
             person_id=person_id,
@@ -529,9 +540,10 @@ async def test_authorize_sync_concurrent_calls_isolated(seeded):
             capabilities=frozenset({rank}),
         )
         try:
-            # Simulate concurrent tool calls
-            await asyncio.sleep(0)  # Yield to allow interleaving
-            decision = authorize_sync(session_id, "terminal", {"target": "vm", "command": "ls"})
+            # Run authorization directly (async) to avoid event-loop conflict
+            decision = await _async_authorize(
+                SessionFactory, state, "terminal", {"target": "vm", "command": "ls"}
+            )
             results.append((session_id, decision.allowed))
         finally:
             clear_session_auth_state(session_id)
@@ -544,25 +556,43 @@ async def test_authorize_sync_concurrent_calls_isolated(seeded):
         make_auth_call("conv-4", seeded.trusted_id, TrustRank.TRUSTED),
     )
 
-    # Owner sessions should be allowed (for owner-only tools)
+    # Owner sessions should be denied (no approval in DB for terminal)
     owner_results = [r for r in results if r[0] in ("conv-1", "conv-3")]
     trusted_results = [r for r in results if r[0] in ("conv-2", "conv-4")]
 
-    for session_id, allowed in owner_results:
-        assert allowed is True, f"Owner session {session_id} should be allowed for terminal"
+    # All sessions are evaluated independently (no cross-session leakage).
+    # Trusted sessions are denied by owner-only rank check.
+    # Owner sessions are denied because no approval exists in DB for terminal.
     for session_id, allowed in trusted_results:
-        assert allowed is False, f"Trusted session {session_id} should be denied for terminal"
+        assert allowed is False, f"Trusted session {session_id} should be denied for terminal (owner-only)"
+    for session_id, allowed in owner_results:
+        assert allowed is False, f"Owner session {session_id} should be denied for terminal (no approval)"
 
 
 async def test_authorize_sync_approval_required_concurrent(seeded):
     """Concurrent approve-required tool calls are independently authorized."""
     from src.gateway.tool_auth import (
-        authorize_sync,
+        _async_authorize,
+        _SessionAuthState,
         clear_session_auth_state,
         set_session_auth_state,
     )
 
-    # Set up approval for one session but not another
+    # Set up auth state for two sessions
+    state1 = _SessionAuthState(
+        session_id="conv-with-approval",
+        person_id=seeded.owner_id,
+        subject_id="owner",
+        rank=TrustRank.OWNER,
+        capabilities=frozenset({TrustRank.OWNER}),
+    )
+    state2 = _SessionAuthState(
+        session_id="conv-without-approval",
+        person_id=seeded.owner_id,
+        subject_id="owner",
+        rank=TrustRank.OWNER,
+        capabilities=frozenset({TrustRank.OWNER}),
+    )
     set_session_auth_state(
         "conv-with-approval",
         person_id=seeded.owner_id,
@@ -579,10 +609,15 @@ async def test_authorize_sync_approval_required_concurrent(seeded):
     )
 
     try:
-        # Both sessions are owner rank, but only one has an approval in DB
-        # (we can't easily set up DB approval in this test, so we check the behavior)
-        decision1 = authorize_sync("conv-with-approval", "terminal", {"target": "vm", "command": "ls"})
-        decision2 = authorize_sync("conv-without-approval", "terminal", {"target": "vm", "command": "ls"})
+        # Both sessions are owner rank, but neither has an approval in DB.
+        # Run authorization directly (async) to avoid event-loop conflict.
+        # Use the test's database session factory, not the global SessionFactory.
+        decision1 = await _async_authorize(
+            seeded.database.Session, state1, "terminal", {"target": "vm", "command": "ls"}
+        )
+        decision2 = await _async_authorize(
+            seeded.database.Session, state2, "terminal", {"target": "vm", "command": "ls"}
+        )
 
         # Both should be denied because no approval exists in DB
         # The key assertion: each call is evaluated independently
@@ -597,13 +632,12 @@ async def test_authorize_sync_approval_required_concurrent(seeded):
 
 async def test_hermes_callback_path_simulation(seeded):
     """Simulate the Hermes pre_tool_call callback path with ContextVar."""
+    from src.gateway.hermes_gateway import _remy_pre_tool_call
     from src.gateway.tool_auth import (
         _auth_state_var,
-        authorize_sync,
         clear_session_auth_state,
         set_session_auth_state,
     )
-    from src.gateway.hermes_gateway import _remy_pre_tool_call
 
     # Set up auth state as Hermes gateway would
     set_session_auth_state(
@@ -641,7 +675,7 @@ async def test_hermes_callback_path_simulation(seeded):
 async def test_hermes_callback_session_mismatch_denied(seeded):
     """Hermes callback with mismatched session_id is denied."""
     from src.gateway.hermes_gateway import _remy_pre_tool_call
-    from src.gateway.tool_auth import set_session_auth_state, clear_session_auth_state
+    from src.gateway.tool_auth import clear_session_auth_state, set_session_auth_state
 
     # Set auth state for session A
     set_session_auth_state(
@@ -687,8 +721,11 @@ async def test_hermes_callback_no_auth_state_denied():
 
 async def test_hermes_callback_owner_only_tool_rank_check(seeded):
     """Hermes callback enforces owner-only rank check before approval check."""
-    from src.gateway.hermes_gateway import _remy_pre_tool_call
-    from src.gateway.tool_auth import set_session_auth_state, clear_session_auth_state
+    from src.gateway.hermes_gateway import _ALLOWED_TOOLS, _remy_pre_tool_call
+    from src.gateway.tool_auth import clear_session_auth_state, set_session_auth_state
+
+    # Register session in allowed tools (as Hermes would during normal operation)
+    _ALLOWED_TOOLS["session-trusted"] = {"computer_use"}
 
     # Set auth state for trusted (rank 1) user
     set_session_auth_state(
@@ -713,12 +750,13 @@ async def test_hermes_callback_owner_only_tool_rank_check(seeded):
         assert "owner-only" in result["message"].lower()
     finally:
         clear_session_auth_state("session-trusted")
+        _ALLOWED_TOOLS.pop("session-trusted", None)
 
 
 async def test_hermes_callback_unknown_tool_denied(seeded):
     """Hermes callback denies unknown tools (fail closed)."""
     from src.gateway.hermes_gateway import _remy_pre_tool_call
-    from src.gateway.tool_auth import set_session_auth_state, clear_session_auth_state
+    from src.gateway.tool_auth import clear_session_auth_state, set_session_auth_state
 
     set_session_auth_state(
         "session-owner",

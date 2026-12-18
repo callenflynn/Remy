@@ -28,7 +28,6 @@ different threads never leak identity or permissions.
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import hashlib
 import json
 import threading
@@ -46,7 +45,6 @@ from src.api.policy import (
     authorize,
 )
 from src.api.security import Principal, TrustRank
-
 
 # Complete Hermes tool authorization inventory.
 #
@@ -384,7 +382,7 @@ async def _async_authorize(
             # Commit to persist the audit record for the denial.
             try:
                 await session.commit()
-            except Exception:
+            except Exception:  # noqa: BLE001 - fail closed on commit error
                 await session.rollback()
             with auth_state._cache_lock:
                 auth_state._approval_cache[cache_key] = False
@@ -397,7 +395,7 @@ async def _async_authorize(
         except PolicyUnavailable as exc:
             try:
                 await session.commit()
-            except Exception:
+            except Exception:  # noqa: BLE001 - fail closed on commit error
                 await session.rollback()
             return AuthDecision(
                 allowed=False,
@@ -499,6 +497,7 @@ def authorize_sync(
             resource=f"tool:{tool_name}",
         )
     # public_safe / granted_contact already returned above.
+    action_cap = _action_for_tool(tool_name)
     if action_cap is None:
         # Should not happen: all approval_required tools are in APPROVAL_REQUIRED_TOOLS.
         return AuthDecision(

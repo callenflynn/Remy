@@ -17,10 +17,10 @@ import hashlib
 import hmac
 import re
 import secrets
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Request
-from sqlalchemy import func, insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -147,25 +147,48 @@ async def is_rate_limited(
     """
     try:
         window_start = _current_window_start()
+        # SQLite stores TIMESTAMP WITH TIME ZONE as naive UTC strings.
+        # Strip timezone info for consistent primary key matching.
+        window_start_naive = window_start.replace(tzinfo=None)
         # Dialect-specific upsert: SQLite and PostgreSQL both support
         # ON CONFLICT ... DO UPDATE ... RETURNING.
-        stmt = (
-            insert(RateLimitCounter)
-            .values(
-                identifier=identifier,
-                window_start=window_start,
-                failure_count=1,
-                updated_at=utc_now(),
+        if session.bind.dialect.name == "sqlite":
+            from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+            stmt = (
+                sqlite_insert(RateLimitCounter)
+                .values(
+                    identifier=identifier,
+                    window_start=window_start_naive,
+                    failure_count=1,
+                    updated_at=utc_now(),
+                )
+                .on_conflict_do_update(
+                    index_elements=["identifier", "window_start"],
+                    set_={
+                        "failure_count": RateLimitCounter.failure_count + 1,
+                        "updated_at": utc_now(),
+                    },
+                )
+                .returning(RateLimitCounter.failure_count)
             )
-            .on_conflict_do_update(
-                constraint="pk_rate_limit_counters",
-                set_={
-                    "failure_count": RateLimitCounter.failure_count + 1,
-                    "updated_at": utc_now(),
-                },
+        else:
+            stmt = (
+                insert(RateLimitCounter)
+                .values(
+                    identifier=identifier,
+                    window_start=window_start,
+                    failure_count=1,
+                    updated_at=utc_now(),
+                )
+                .on_conflict_do_update(
+                    constraint="pk_rate_limit_counters",
+                    set_={
+                        "failure_count": RateLimitCounter.failure_count + 1,
+                        "updated_at": utc_now(),
+                    },
+                )
+                .returning(RateLimitCounter.failure_count)
             )
-            .returning(RateLimitCounter.failure_count)
-        )
         result = await session.execute(stmt)
         failure_count = result.scalar_one()
         await session.flush()
@@ -285,6 +308,11 @@ async def check_rate_limits(
             raise IdentityUnavailable(
                 "Login attempt storage is unavailable; login was denied."
             ) from exc
+        except Exception as exc:  # Fail closed on unexpected storage errors
+            await session.rollback()
+            raise IdentityUnavailable(
+                "Login attempt storage is unavailable; login was denied."
+            ) from exc
 
 
 def verify_password(password: str, encoded: str) -> bool:
@@ -331,6 +359,7 @@ async def authenticate(
         verify_password(password, _DUMMY_HASH)
         combined, _, _ = _rate_limit_identifiers(request, username, settings)
         await record_login_attempt(session, combined, success=False)
+        await session.commit()
         return None
 
     try:
@@ -339,6 +368,7 @@ async def authenticate(
         # Fail closed: rate-limit check failed or limit exceeded.
         # The failure was already counted by is_rate_limited's atomic upsert;
         # no additional record is needed.
+        await session.commit()
         return None
 
     try:
@@ -358,16 +388,19 @@ async def authenticate(
         verify_password(password, _DUMMY_HASH)
         combined, _, _ = _rate_limit_identifiers(request, clean_username, settings)
         await record_login_attempt(session, combined, success=False)
+        await session.commit()
         return None
 
     credential, person = row
     if not verify_password(password, credential.password_hash):
         combined, _, _ = _rate_limit_identifiers(request, clean_username, settings)
         await record_login_attempt(session, combined, success=False)
+        await session.commit()
         return None
     if not person.is_active or person.revoked_at is not None:
         combined, _, _ = _rate_limit_identifiers(request, clean_username, settings)
         await record_login_attempt(session, combined, success=False)
+        await session.commit()
         return None
 
     # Record a successful attempt under all identifiers to help clear lockouts.
@@ -380,6 +413,7 @@ async def authenticate(
         except IdentityUnavailable:
             pass
 
+    await session.commit()
     return person
 
 
