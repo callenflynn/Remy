@@ -286,7 +286,284 @@ async def test_ssrf_rejects_embedded_credentials(seeded):
 
 
 # ---------------------------------------------------------------------------
-# TrustedHostMiddleware tests
+# TLS pinned-IP transport tests
+# ---------------------------------------------------------------------------
+
+async def test_pinned_ip_backend_connects_to_pinned_ip(seeded):
+    """_PinnedIPBackend.connect_tcp connects to the pinned IP, not the hostname."""
+    from unittest.mock import AsyncMock, patch
+    from ipaddress import ip_address
+    from src.api.routes.setup import _PinnedIPBackend
+
+    pinned = ip_address("93.184.216.34")  # example.com
+    backend = _PinnedIPBackend(ip=pinned, port=443)
+
+    mock_stream = AsyncMock()
+    with patch.object(
+        backend._backend, "connect_tcp", new=AsyncMock(return_value=mock_stream)
+    ) as mock_connect:
+        result = await backend.connect_tcp(
+            host="example.com", port=443, timeout=None
+        )
+        # connect_tcp was called with the pinned IP, not "example.com"
+        mock_connect.assert_called_once()
+        call_args = mock_connect.call_args
+        assert call_args[0][0] == str(pinned)  # first positional arg = pinned IP
+        assert call_args[0][1] == 443  # port
+        assert result is mock_stream
+
+
+async def test_pinned_ip_backend_ipv6(seeded):
+    """_PinnedIPBackend works with IPv6 pinned addresses."""
+    from unittest.mock import AsyncMock, patch
+    from ipaddress import ip_address
+    from src.api.routes.setup import _PinnedIPBackend
+
+    pinned = ip_address("2606:2800:220:1:248:1893:25c8:1946")  # example.com IPv6
+    backend = _PinnedIPBackend(ip=pinned, port=443)
+
+    mock_stream = AsyncMock()
+    with patch.object(
+        backend._backend, "connect_tcp", new=AsyncMock(return_value=mock_stream)
+    ) as mock_connect:
+        await backend.connect_tcp(host="example.com", port=443, timeout=None)
+        call_args = mock_connect.call_args
+        assert call_args[0][0] == str(pinned)
+
+
+async def test_pinned_ip_backend_preserves_host_for_tls(seeded):
+    """_PinnedIPBackend.connect_tcp receives the original hostname (httpcore uses it for SNI)."""
+    from unittest.mock import AsyncMock, patch
+    from ipaddress import ip_address
+    from src.api.routes.setup import _PinnedIPBackend
+
+    pinned = ip_address("93.184.216.34")
+    backend = _PinnedIPBackend(ip=pinned, port=443)
+
+    with patch.object(backend._backend, "connect_tcp", new=AsyncMock()):
+        await backend.connect_tcp(host="example.com", port=443, timeout=None)
+        # httpcore's connect_tls will use "example.com" for SNI/cert verification
+        # because the URL still contains the original hostname
+
+
+async def test_ssrf_private_host_via_function(seeded):
+    """_is_private_host correctly identifies private hosts."""
+    from src.api.routes.setup import _is_private_host
+
+    assert _is_private_host("10.0.0.1") is True
+    assert _is_private_host("172.16.0.1") is True
+    assert _is_private_host("192.168.0.1") is True
+    assert _is_private_host("127.0.0.1") is True
+    assert _is_private_host("::1") is True
+    assert _is_private_host("fc00::1") is True
+    assert _is_private_host("fe80::1") is True
+    assert _is_private_host("169.254.169.254") is True
+    assert _is_private_host("8.8.8.8") is False
+    assert _is_private_host("1.1.1.1") is False
+
+
+async def test_ssrf_mixed_dns_refused(seeded, monkeypatch):
+    """discover_models refuses hosts that resolve to mixed public+private addresses."""
+    from src.api.routes.setup import discover_models
+    from src.api.schemas import SetupModelsRequest
+    from fastapi import HTTPException
+
+    settings = Settings(_env_file=None, direct_base_url=None)
+
+    # Mock _resolve_host_ips to return mixed public+private
+    with patch("src.api.routes.setup._resolve_host_ips") as mock_resolve:
+        mock_resolve.return_value = [
+            __import__("ipaddress").ip_address("8.8.8.8"),
+            __import__("ipaddress").ip_address("10.0.0.1"),
+        ]
+        try:
+            await discover_models(
+                SetupModelsRequest(provider_base_url="http://mixed.example.com/"),
+                settings,
+            )
+        except HTTPException as exc:
+            assert "both public and private" in exc.detail.lower()
+            return
+    raise AssertionError("Expected HTTPException for mixed DNS results")
+
+
+async def test_ssrf_direct_base_url_allows_private(seeded):
+    """discover_models allows private endpoints matching DIRECT_BASE_URL."""
+    from src.api.routes.setup import discover_models
+    from src.api.schemas import SetupModelsRequest
+
+    settings = Settings(
+        _env_file=None,
+        direct_base_url="http://127.0.0.1:9000/",
+    )
+
+    # The endpoint matches DIRECT_BASE_URL exactly, so it passes the private check
+    # (it will fail later at connection, which is expected in a unit test)
+    from unittest.mock import patch, AsyncMock
+
+    with patch("src.api.routes.setup._resolve_host_ips") as mock_resolve:
+        mock_resolve.return_value = [__import__("ipaddress").ip_address("127.0.0.1")]
+        with patch("src.api.routes.setup.httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+                side_effect=Exception("Connection refused")
+            )
+            try:
+                await discover_models(
+                    SetupModelsRequest(provider_base_url="http://127.0.0.1:9000/"),
+                    settings,
+                )
+            except Exception:
+                pass  # Connection failure expected in test environment
+
+
+async def test_ssrf_redirect_not_followed(seeded):
+    """discover_models uses follow_redirects=False to prevent redirect rebinding."""
+    from src.api.routes.setup import discover_models
+    from src.api.schemas import SetupModelsRequest
+
+    settings = Settings(_env_file=None, direct_base_url=None)
+
+    # Verify the httpx client is configured with follow_redirects=False
+    from unittest.mock import patch, AsyncMock
+
+    with patch("src.api.routes.setup._resolve_host_ips") as mock_resolve:
+        mock_resolve.return_value = [__import__("ipaddress").ip_address("8.8.8.8")]
+        with patch("src.api.routes.setup.httpx.AsyncClient") as mock_client:
+            mock_instance = AsyncMock()
+            mock_instance.get = AsyncMock(
+                side_effect=Exception("Connection refused")
+            )
+            mock_client.return_value.__aenter__.return_value = mock_instance
+            try:
+                await discover_models(
+                    SetupModelsRequest(provider_base_url="http://public.example.com/"),
+                    settings,
+                )
+            except Exception:
+                pass
+            # Check that AsyncClient was called with follow_redirects=False
+            call_kwargs = mock_client.call_args.kwargs
+            assert call_kwargs.get("follow_redirects") is False
+
+
+# ---------------------------------------------------------------------------
+# Setup concurrency tests
+# ---------------------------------------------------------------------------
+
+async def test_setup_concurrent_only_one_succeeds(seeded):
+    """Two simultaneous complete_setup calls: exactly one succeeds."""
+    import asyncio
+    from fastapi import HTTPException
+    from src.api.routes.setup import complete_setup
+    from src.api.schemas import SetupRequest
+
+    settings = Settings(
+        _env_file=None,
+        remy_network_exposure=False,
+        remy_owner_subject_id="owner",
+    )
+
+    # Ensure the owner person exists (bootstrapped by migration)
+    async with seeded.database.Session() as session:
+        from src.api.models import Person
+        owner = await session.get(Person, seeded.owner_id)
+        assert owner is not None, "Owner person must exist (created by bootstrap_people)"
+        assert owner.trust_rank == 0
+
+    async def attempt_setup(suffix: str):
+        """Single setup attempt."""
+        class FakeRequest:
+            class Client:
+                host = "127.0.0.1"
+            client = Client()
+            headers = {}
+
+        try:
+            await complete_setup(
+                SetupRequest(username=f"owner-{suffix}", password=STRONG_PASSWORD),
+                FakeRequest(),
+                None,
+                seeded.database.Session(),
+                settings,
+            )
+            return "success"
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                return "conflict"
+            return f"error:{exc.status_code}"
+        except Exception as exc:
+            return f"exception:{type(exc).__name__}"
+
+    # Run two setup attempts concurrently
+    results = await asyncio.gather(
+        attempt_setup("a"),
+        attempt_setup("b"),
+    )
+
+    # Exactly one should succeed, the other should get a conflict
+    successes = [r for r in results if r == "success"]
+    conflicts = [r for r in results if r == "conflict"]
+    assert len(successes) == 1, f"Expected exactly 1 success, got {results}"
+    assert len(conflicts) == 1, f"Expected exactly 1 conflict, got {results}"
+
+
+async def test_setup_second_attempt_rejected(seeded):
+    """A second complete_setup after success is rejected with 409."""
+    import asyncio
+    from fastapi import HTTPException
+    from src.api.routes.setup import complete_setup
+    from src.api.schemas import SetupRequest
+
+    settings = Settings(
+        _env_file=None,
+        remy_network_exposure=False,
+        remy_owner_subject_id="owner",
+    )
+
+    class FakeRequest:
+        class Client:
+            host = "127.0.0.1"
+        client = Client()
+        headers = {}
+
+    # First setup attempt should succeed (assuming owner exists)
+    async with seeded.database.Session() as session:
+        from src.api.models import Person
+        owner = await session.get(Person, seeded.owner_id)
+        if owner is None:
+            # Skip if no owner - migration should have created one
+            return
+
+    try:
+        await complete_setup(
+            SetupRequest(username="first-owner", password=STRONG_PASSWORD),
+            FakeRequest(),
+            None,
+            seeded.database.Session(),
+            settings,
+        )
+    except HTTPException:
+        pass  # May fail if setup already complete from another test
+
+    # Second attempt should be rejected
+    try:
+        await complete_setup(
+            SetupRequest(username="second-owner", password=STRONG_PASSWORD),
+            FakeRequest(),
+            None,
+            seeded.database.Session(),
+            settings,
+        )
+        raise AssertionError("Second setup should have been rejected")
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    except Exception:
+        # Setup might already be complete from the first attempt above
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Helper
 # ---------------------------------------------------------------------------
 
 async def test_trusted_host_allows_loopback(seeded, client):

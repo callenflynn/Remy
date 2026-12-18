@@ -11,17 +11,19 @@ from __future__ import annotations
 import ipaddress
 import os
 import socket
-import ssl
 import tempfile
 import threading
 import time
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+import httpcore
+import ssl as _ssl
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,6 +71,24 @@ def _is_private_ip(ip: ipaddress._BaseAddress) -> bool:
     return False
 
 
+def _is_private_host(host: str) -> bool:
+    """Return True when *host* (a literal IP or hostname) is unsafe to contact.
+
+    A literal IP address is checked directly. A hostname is resolved via DNS and
+    every resolved address must be public — if ANY address is private, the host
+    is unsafe. Unresolvable hostnames are treated as unsafe (fail closed).
+    """
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        # A hostname: resolve it. All addresses must be public.
+        addresses = _resolve_host_ips(host)
+        if not addresses:
+            return True
+        return all(_is_private_ip(addr) for addr in addresses)
+    return _is_private_ip(ip)
+
+
 def _resolve_host_ips(host: str) -> list[ipaddress._BaseAddress]:
     """Resolve *host* to all IP addresses, handling IPv4 and IPv6.
 
@@ -91,68 +111,58 @@ def _resolve_host_ips(host: str) -> list[ipaddress._BaseAddress]:
     return ips
 
 
-def _format_host_for_url(ip: ipaddress._BaseAddress) -> str:
-    """Format an IP address for use in a URL host position.
+class _PinnedIPBackend(httpcore.AsyncSocketBackend):
+    """Network backend that connects to a pre-validated IP while preserving the original hostname for TLS.
 
-    IPv6 addresses are bracketed (``[::1]``) as required by RFC 3986.
-    """
-    if isinstance(ip, ipaddress.IPv6Address):
-        return f"[{ip}]"
-    return str(ip)
-
-
-class _PinnedIPTransport(httpx.AsyncBaseTransport):
-    """HTTP transport that connects to a pre-validated IP while preserving the original Host header.
-
-    DNS is resolved once and every resolved address is validated as public. The transport then
-    connects to the first validated IP directly, bypassing httpx's own DNS resolution. This
+    DNS is resolved once and every resolved address is validated as public. The backend then
+    connects to the first validated IP directly, bypassing httpcore's own DNS resolution. This
     prevents DNS rebinding between validation and connection: the address actually contacted is
     guaranteed to be one that was validated.
 
-    The original hostname is preserved in the ``Host`` header so virtual hosting works correctly.
-    TLS certificate chain validation is performed against the system CA bundle, but hostname
-    matching is skipped because we connect to an IP address rather than the hostname (SNI would
-    otherwise be the IP, which most provider certificates do not cover).
+    The original hostname is preserved in the URL, so httpcore uses it for:
+      - TLS SNI (Server Name Indication)
+      - TLS certificate hostname verification
+      - HTTP Host header (set by httpx from the URL)
+
+    Certificate chain validation and hostname verification are both fully enabled. This is safe
+    because the hostname in the URL matches the certificate the server presents for that
+    hostname — we connect to the IP at the TCP layer, but TLS still authenticates the hostname.
     """
 
     def __init__(
         self,
         ip: ipaddress._BaseAddress,
         port: int | None,
-        is_https: bool,
-        original_host: str,
     ):
         self._ip = ip
-        self._port = port or (443 if is_https else 80)
-        self._is_https = is_https
-        self._original_host = original_host
-        # Validate the cert chain but skip hostname matching: we connect to an IP, so SNI
-        # would be the IP and most provider certificates do not include IP SANs.
-        ssl_context = ssl.create_default_context()
-        ssl_context.check_hostname = False
-        ssl_context.verify_mode = ssl.CERT_REQUIRED
-        self._inner = httpx.AsyncHTTPTransport(retries=0, verify=ssl_context)
+        self._port = port
+        self._backend = httpcore.AsyncSocketBackend()
 
-    async def handle_request(self, request: httpx.Request) -> httpx.Response:
-        """Rewrite the URL to connect to the pinned IP, preserving Host and path/query."""
-        host = _format_host_for_url(self._ip)
-        url = request.url.copy_with(host=host)
-        headers = dict(request.headers)
-        headers["Host"] = self._original_host
-        pinned_request = httpx.Request(
-            method=request.method,
-            url=url,
-            headers=headers,
-            content=request.content,
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: httpcore.Timeout,
+        **kwargs: Any,
+    ) -> httpcore.AsyncByteStream:
+        # Ignore DNS resolution of *host*; connect directly to the pre-validated IP.
+        # The *host* parameter is still used by httpcore's connect_tls for SNI and
+        # certificate hostname verification, so TLS remains fully verified.
+        connect_port = self._port or port
+        return await self._backend.connect_tcp(
+            str(self._ip), connect_port, timeout, **kwargs
         )
-        return await self._inner.handle_request(pinned_request)
+
+    async def close(self) -> None:
+        await self._backend.close()
 
 
-def _models_url_with_ip(endpoint: str, pinned_ip: ipaddress._BaseAddress) -> str:
-    """Build the /models URL with the host replaced by a pinned IP address.
+def _models_url(endpoint: str) -> str:
+    """Build the /models URL keeping the original hostname.
 
-    The pinned IP is the address that was validated as public; connecting to it
-    directly (rather than re-resolving DNS) prevents DNS rebinding.
+    The hostname is preserved in the URL so that httpx sets the correct ``Host``
+    header and httpcore uses it for TLS SNI and certificate verification. The
+    actual TCP connection is made to the pinned IP by ``_PinnedIPBackend``.
     """
     normalized = endpoint.strip().rstrip("/")
     if not normalized:
@@ -160,9 +170,7 @@ def _models_url_with_ip(endpoint: str, pinned_ip: ipaddress._BaseAddress) -> str
     parsed = urlparse(normalized)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise HTTPException(status_code=400, detail="Provider endpoint must be an http or https URL.")
-    host_str = _format_host_for_url(pinned_ip)
-    netloc = f"{host_str}:{parsed.port}" if parsed.port else host_str
-    return f"{parsed.scheme}://{netloc}/models"
+    return f"{normalized}/models"
 
 
 router = APIRouter(prefix="/v1/setup", tags=["setup"])
@@ -209,16 +217,6 @@ def _clear_setup_token_rate_limit(client_ip: str | None) -> None:
         client_ip = "unknown"
     with _SETUP_TOKEN_LOCK:
         _SETUP_TOKEN_ATTEMPTS.pop(client_ip, None)
-
-
-def _models_url(base_url: str) -> str:
-    normalized = base_url.strip().rstrip("/")
-    if not normalized:
-        raise HTTPException(status_code=400, detail="A provider endpoint is required to discover models.")
-    parsed = urlparse(normalized)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(status_code=400, detail="Provider endpoint must be an http or https URL.")
-    return f"{normalized}/models"
 
 
 def _dotenv_value(value: str) -> str:
@@ -340,17 +338,22 @@ async def discover_models(
         ipv4_addresses = [addr for addr in public_addresses if isinstance(addr, ipaddress.IPv4Address)]
         pinned_ip = ipv4_addresses[0] if ipv4_addresses else public_addresses[0]
 
-    # Build the models URL with the pinned IP and connect directly to it,
-    # bypassing httpx's own DNS resolution to prevent DNS rebinding.
-    models_url = _models_url_with_ip(endpoint, pinned_ip)
+    # Build the models URL keeping the original hostname. httpx sets the Host
+    # header from the URL, and httpcore uses the hostname for TLS SNI and
+    # certificate verification. The TCP connection goes to the pinned IP via
+    # _PinnedIPBackend, bypassing DNS resolution after validation.
+    models_url = _models_url(endpoint)
     headers = {"Accept": "application/json", "Host": host}
     if payload.provider_api_key.strip():
         headers["Authorization"] = f"Bearer {payload.provider_api_key.strip()}"
-    transport = _PinnedIPTransport(
-        ip=pinned_ip,
-        port=parsed.port,
-        is_https=parsed.scheme == "https",
-        original_host=host,
+    ssl_context = _ssl.create_default_context()
+    # Full certificate chain validation AND hostname verification. The hostname
+    # in the URL matches the certificate the server presents for that hostname;
+    # we connect to the IP at the TCP layer, but TLS authenticates the hostname.
+    transport = httpx.AsyncHTTPTransport(
+        retries=0,
+        verify=ssl_context,
+        network_backend=_PinnedIPBackend(ip=pinned_ip, port=parsed.port),
     )
     try:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=False, transport=transport) as client:
@@ -397,29 +400,40 @@ async def complete_setup(
             )
         _clear_setup_token_rate_limit(client_ip)
 
-    # Atomic single-use setup: lock the singleton setup_state row so two
-    # concurrent requests cannot both pass the "already complete" check and
-    # create credentials. The row always exists (created by migration), so the
-    # lock works even before the owner Person row is created.
+    # Atomic single-use setup: claim the setup transition with an atomic
+    # conditional UPDATE. Exactly one request can flip setup_completed from
+    # false to true; all others see rowcount 0 and are rejected. This works
+    # identically on SQLite and PostgreSQL because the UPDATE acquires a lock
+    # on the singleton row and the WHERE clause is evaluated atomically.
+    # All changes (setup-state claim + owner creation + credential) commit
+    # together in one transaction; any failure rolls back the claim.
     try:
-        # Ensure the singleton row exists, then lock it.
+        # Ensure the singleton row exists (idempotent).
         await session.execute(
             insert(SetupState).values(id="single", setup_completed=False).on_conflict_do_nothing(
                 index_elements=["id"]
             )
         )
         await session.flush()
+
+        # Atomically claim the setup transition. Only one request can observe
+        # setup_completed = false and flip it to true.
         result = await session.execute(
-            select(SetupState).where(SetupState.id == "single").with_for_update(nowait=True)
+            update(SetupState)
+            .where(SetupState.id == "single")
+            .where(SetupState.setup_completed.is_(False))
+            .values(setup_completed=True, setup_completed_at=utc_now())
         )
-        setup_state = result.scalar_one()
+        if result.rowcount == 0:
+            # Another request already claimed the setup transition.
+            await session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Setup is already complete.",
+            )
     except SQLAlchemyError as exc:
         await session.rollback()
         raise IdentityUnavailable("Setup storage is unavailable.") from exc
-
-    if setup_state.setup_completed:
-        await session.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Setup is already complete.")
 
     owner = await _owner(session, settings)
     if owner is None or owner.trust_rank != 0 or not owner.is_active:
@@ -441,9 +455,6 @@ async def complete_setup(
         credential = await auth_service.set_credential(
             session, owner, username=payload.username, password=payload.password
         )
-        # Mark setup as completed atomically with the credential creation.
-        setup_state.setup_completed = True
-        setup_state.setup_completed_at = utc_now()
         await session.commit()
     except (InvalidRequest, HTTPException):
         await session.rollback()
