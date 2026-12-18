@@ -218,6 +218,12 @@ export function SettingsPanel({
           metadata is never identity proof.
         </p>
       </section>
+
+      <div className="settings-artwork" aria-hidden="true">
+        <div className="statue-wrapper" style={{ minHeight: "120px", opacity: "0.15", maxWidth: "200px", margin: "1.5rem auto 0" }}>
+          <img src="/nous-girl-black.svg" alt="" className="statue" />
+        </div>
+      </div>
     </div>
   );
 }

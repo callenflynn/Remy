@@ -1278,7 +1278,12 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   if (setupRequired) {
     return (
       <div className="auth-gate">
-        <form className="auth-card setup-card" onSubmit={handleSetupSubmit}>
+        <div className="auth-gate-artwork" aria-hidden="true">
+          <div className="statue-wrapper">
+            <img src="/nous-girl-black.svg" alt="" className="statue" />
+          </div>
+        </div>
+        <form className="auth-gate-card" onSubmit={handleSetupSubmit}>
           <p className="eyebrow">First launch</p>
           <h1>Set up your agent</h1>
           <p className="muted">Choose the name and login for this local workspace.</p>
@@ -1320,8 +1325,13 @@ export function RemyApp({ api }: { api?: ApiClient }) {
 
   if (!loading && !me && appError && !authRequired) {
     return (
-      <div className="auth-gate">
-        <div className="auth-card">
+      <div className="auth-gate auth-gate-simple">
+        <div className="auth-gate-artwork" aria-hidden="true">
+          <div className="statue-wrapper">
+            <img src="/nous-girl-black.svg" alt="" className="statue" />
+          </div>
+        </div>
+        <div className="auth-gate-card">
           <p className="eyebrow">Remy</p>
           <h1>Remy could not connect</h1>
           <p className="muted">Start the API with <code>./run.sh</code>, then try again.</p>
@@ -1338,7 +1348,12 @@ export function RemyApp({ api }: { api?: ApiClient }) {
   if (authRequired) {
     return (
       <div className="auth-gate">
-        <form className="auth-card" onSubmit={handleAuthGateSubmit}>
+        <div className="auth-gate-artwork" aria-hidden="true">
+          <div className="statue-wrapper">
+            <img src="/nous-girl-black.svg" alt="" className="statue" />
+          </div>
+        </div>
+        <form className="auth-gate-card" onSubmit={handleAuthGateSubmit}>
           <p className="eyebrow">Remy</p>
           <h1>Sign in to your workspace</h1>
           <p className="muted">
@@ -1720,6 +1735,11 @@ export function RemyApp({ api }: { api?: ApiClient }) {
               ? `Image provider: ${providers.images.model ?? "configured"}`
               : "Image provider: not configured"}
           </span>
+          <div className="sidebar-artwork" aria-hidden="true">
+            <div className="statue-wrapper" style={{ minHeight: "80px", opacity: "0.12", maxWidth: "140px", margin: "0.75rem auto 0" }}>
+              <img src="/nous-girl-black.svg" alt="" className="statue" />
+            </div>
+          </div>
         </div>
       </aside>
       {sidebarOpen ? (
@@ -1794,20 +1814,25 @@ export function RemyApp({ api }: { api?: ApiClient }) {
             </div>
           ) : null}
           {!loading && me && !activeSession ? (
-            <div className="empty-state">
-              <p className="eyebrow">{displayName}</p>
-              <h1>Start a conversation.</h1>
-              <p className="muted">
-                Create a conversation to talk with {displayName}. Provider status is shown
-                honestly and nothing is fabricated.
-              </p>
-              <button
-                className="primary-button"
-                onClick={() => void handleNewConversation()}
-                type="button"
-              >
-                New conversation
-              </button>
+            <div className="empty-state-with-artwork">
+              <div className="statue-wrapper" aria-hidden="true">
+                <img src="/nous-girl-black.svg" alt="" className="statue" />
+              </div>
+              <div>
+                <p className="eyebrow">{displayName}</p>
+                <h1>Start a conversation.</h1>
+                <p className="muted">
+                  Create a conversation to talk with {displayName}. Provider status is shown
+                  honestly and nothing is fabricated.
+                </p>
+                <button
+                  className="primary-button"
+                  onClick={() => void handleNewConversation()}
+                  type="button"
+                >
+                  New conversation
+                </button>
+              </div>
             </div>
           ) : null}
           {activeSession ? (
@@ -1821,13 +1846,18 @@ export function RemyApp({ api }: { api?: ApiClient }) {
                 <p className="muted">Loading messages…</p>
               ) : null}
               {!activeSession.loading && activeSession.messages.length === 0 ? (
-                <div className="empty-state">
-                  <p className="eyebrow">{displayName}</p>
-                  <h1>Start a conversation.</h1>
-                  <p className="muted">
-                    Ask {displayName} something. Answers appear only from the configured
-                    provider.
-                  </p>
+                <div className="empty-state-with-artwork">
+                  <div className="statue-wrapper" aria-hidden="true">
+                    <img src="/nous-girl-black.svg" alt="" className="statue" />
+                  </div>
+                  <div>
+                    <p className="eyebrow">{displayName}</p>
+                    <h1>Start a conversation.</h1>
+                    <p className="muted">
+                      Ask {displayName} something. Answers appear only from the configured
+                      provider.
+                    </p>
+                  </div>
                 </div>
               ) : null}
               {activeSession.messages.map((message) => (

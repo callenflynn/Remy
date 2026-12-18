@@ -340,10 +340,17 @@ async def test_pinned_ip_backend_preserves_host_for_tls(seeded):
     pinned = ip_address("93.184.216.34")
     backend = _PinnedIPBackend(ip=pinned, port=443)
 
-    with patch.object(backend._backend, "connect_tcp", new=AsyncMock()):
-        await backend.connect_tcp(host="example.com", port=443, timeout=None)
-        # httpcore's connect_tls will use "example.com" for SNI/cert verification
-        # because the URL still contains the original hostname
+    mock_stream = AsyncMock()
+    with patch.object(backend._backend, "connect_tcp", new=AsyncMock(return_value=mock_stream)) as mock_connect:
+        result = await backend.connect_tcp(host="example.com", port=443, timeout=None)
+        # The original hostname is passed as a parameter (httpcore uses it for SNI in connect_tls)
+        # Our backend connects to the pinned IP but preserves the hostname for TLS
+        mock_connect.assert_called_once()
+        call_args = mock_connect.call_args
+        # First positional arg should be the pinned IP (not the hostname)
+        assert call_args[0][0] == str(pinned)
+        assert call_args[0][1] == 443
+        assert result is mock_stream
 
 
 async def test_ssrf_private_host_via_function(seeded):
