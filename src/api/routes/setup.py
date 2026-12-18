@@ -111,7 +111,7 @@ def _resolve_host_ips(host: str) -> list[ipaddress._BaseAddress]:
     return ips
 
 
-class _PinnedIPBackend(httpcore.AsyncSocketBackend):
+class _PinnedIPBackend(httpcore.AsyncNetworkBackend):
     """Network backend that connects to a pre-validated IP while preserving the original hostname for TLS.
 
     DNS is resolved once and every resolved address is validated as public. The backend then
@@ -124,9 +124,7 @@ class _PinnedIPBackend(httpcore.AsyncSocketBackend):
       - TLS certificate hostname verification
       - HTTP Host header (set by httpx from the URL)
 
-    Certificate chain validation and hostname verification are both fully enabled. This is safe
-    because the hostname in the URL matches the certificate the server presents for that
-    hostname — we connect to the IP at the TCP layer, but TLS still authenticates the hostname.
+    Certificate chain validation and hostname verification are both fully enabled.
     """
 
     def __init__(
@@ -136,7 +134,7 @@ class _PinnedIPBackend(httpcore.AsyncSocketBackend):
     ):
         self._ip = ip
         self._port = port
-        self._backend = httpcore.AsyncSocketBackend()
+        self._backend = httpcore.AnyIOBackend()
 
     async def connect_tcp(
         self,
@@ -153,8 +151,16 @@ class _PinnedIPBackend(httpcore.AsyncSocketBackend):
             str(self._ip), connect_port, timeout, **kwargs
         )
 
-    async def close(self) -> None:
-        await self._backend.close()
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: httpcore.Timeout,
+        **kwargs: Any,
+    ) -> httpcore.AsyncByteStream:
+        return await self._backend.connect_unix_socket(path, timeout, **kwargs)
+
+    async def sleep(self, seconds: float) -> None:
+        await self._backend.sleep(seconds)
 
 
 def _models_url(endpoint: str) -> str:
@@ -356,7 +362,12 @@ async def discover_models(
         network_backend=_PinnedIPBackend(ip=pinned_ip, port=parsed.port),
     )
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False, transport=transport) as client:
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            follow_redirects=False,
+            trust_env=False,
+            transport=transport,
+        ) as client:
             response = await client.get(models_url, headers=headers)
         response.raise_for_status()
         body = response.json()

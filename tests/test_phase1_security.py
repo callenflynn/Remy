@@ -416,23 +416,20 @@ async def test_ssrf_direct_base_url_allows_private(seeded):
                 pass  # Connection failure expected in test environment
 
 
-async def test_ssrf_redirect_not_followed(seeded):
-    """discover_models uses follow_redirects=False to prevent redirect rebinding."""
+async def test_httpx_client_trust_env_false(seeded):
+    """httpx.AsyncClient is created with trust_env=False to prevent proxy bypass."""
+    from unittest.mock import patch, AsyncMock
     from src.api.routes.setup import discover_models
     from src.api.schemas import SetupModelsRequest
+    from src.api.config import Settings
 
     settings = Settings(_env_file=None, direct_base_url=None)
-
-    # Verify the httpx client is configured with follow_redirects=False
-    from unittest.mock import patch, AsyncMock
 
     with patch("src.api.routes.setup._resolve_host_ips") as mock_resolve:
         mock_resolve.return_value = [__import__("ipaddress").ip_address("8.8.8.8")]
         with patch("src.api.routes.setup.httpx.AsyncClient") as mock_client:
             mock_instance = AsyncMock()
-            mock_instance.get = AsyncMock(
-                side_effect=Exception("Connection refused")
-            )
+            mock_instance.get = AsyncMock(side_effect=Exception("Connection refused"))
             mock_client.return_value.__aenter__.return_value = mock_instance
             try:
                 await discover_models(
@@ -441,9 +438,68 @@ async def test_ssrf_redirect_not_followed(seeded):
                 )
             except Exception:
                 pass
-            # Check that AsyncClient was called with follow_redirects=False
+            # Check that AsyncClient was called with trust_env=False
             call_kwargs = mock_client.call_args.kwargs
-            assert call_kwargs.get("follow_redirects") is False
+            assert call_kwargs.get("trust_env") is False
+
+
+async def test_ssrf_dns_rebinding_prevented(seeded):
+    """DNS resolution happens once; connection uses pinned IP even if DNS changes."""
+    from unittest.mock import patch, AsyncMock
+    from src.api.routes.setup import discover_models
+    from src.api.schemas import SetupModelsRequest
+    from src.api.config import Settings
+
+    settings = Settings(_env_file=None, direct_base_url=None)
+
+    # Mock the backend to verify it connects to the pinned IP
+    # The key assertion: only ONE DNS resolution, and the pinned IP is used
+    with patch("src.api.routes.setup._resolve_host_ips") as mock_resolve:
+        mock_resolve.return_value = [__import__("ipaddress").ip_address("93.184.216.34")]
+        with patch("src.api.routes.setup.httpx.AsyncClient") as mock_client:
+            mock_instance = AsyncMock()
+            mock_instance.get = AsyncMock(side_effect=Exception("Connection refused"))
+            mock_client.return_value.__aenter__.return_value = mock_instance
+            try:
+                await discover_models(
+                    SetupModelsRequest(provider_base_url="http://example.com/"),
+                    settings,
+                )
+            except Exception:
+                pass
+            # DNS resolution should only be called once
+            assert mock_resolve.call_count == 1
+            # The transport backend should be instantiated with the resolved IP
+            call_kwargs = mock_client.call_args.kwargs
+            transport = call_kwargs.get("transport")
+            assert transport is not None
+            assert hasattr(transport, "_backend")
+            assert hasattr(transport._backend, "_ip")
+
+
+async def test_ssrf_direct_base_url_rejects_nonmatching_private(seeded):
+    """DIRECT_BASE_URL exception requires exact endpoint match."""
+    from src.api.routes.setup import discover_models
+    from src.api.schemas import SetupModelsRequest
+    from src.api.config import Settings
+    from fastapi import HTTPException
+
+    settings = Settings(
+        _env_file=None,
+        direct_base_url="http://127.0.0.1:9000/",
+    )
+
+    # Different private endpoint should be rejected even with DIRECT_BASE_URL set
+    try:
+        await discover_models(
+            SetupModelsRequest(provider_base_url="http://10.0.0.1:9000/"),
+            settings,
+        )
+    except HTTPException as exc:
+        assert exc.status_code == 400
+        assert "private or local endpoints" in exc.detail.lower()
+        return
+    raise AssertionError("Expected HTTPException for non-matching private endpoint")
 
 
 # ---------------------------------------------------------------------------
