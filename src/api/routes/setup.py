@@ -24,7 +24,8 @@ from urllib.parse import urlparse
 import httpcore
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import insert, select, update
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -599,7 +600,7 @@ async def complete_setup(
             )
         else:
             await session.execute(
-                insert(SetupState).values(id="single", setup_completed=False).on_conflict_do_nothing(
+                pg_insert(SetupState).values(id="single", setup_completed=False).on_conflict_do_nothing(
                     index_elements=["id"]
                 )
             )

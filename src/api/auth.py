@@ -20,7 +20,8 @@ import secrets
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Request
-from sqlalchemy import insert, select, update
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -173,7 +174,7 @@ async def is_rate_limited(
             )
         else:
             stmt = (
-                insert(RateLimitCounter)
+                pg_insert(RateLimitCounter)
                 .values(
                     identifier=identifier,
                     window_start=window_start,
@@ -181,7 +182,7 @@ async def is_rate_limited(
                     updated_at=utc_now(),
                 )
                 .on_conflict_do_update(
-                    constraint="pk_rate_limit_counters",
+                    index_elements=["identifier", "window_start"],
                     set_={
                         "failure_count": RateLimitCounter.failure_count + 1,
                         "updated_at": utc_now(),
